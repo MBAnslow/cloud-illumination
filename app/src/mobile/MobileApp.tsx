@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Canvas } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { useShallow } from "zustand/react/shallow";
 import { periodContainsHour, useSimStore, type DayPeriod } from "../state";
 import { sharedLightningController } from "../lighting/lightning";
+import { claimSkyClock, stepSkyClock } from "../state/SkyClockRuntime";
 import { getWledStatus } from "../stream/wledStatus";
 import { isNativeApp, WLED_AP_HOST } from "../wled/nativeStream";
 import { SkyDome } from "../scene/SkyDome";
@@ -68,13 +69,84 @@ export function MobileApp() {
   );
 }
 
+/** Preview frame rate when the stream asks for less (or is off). */
+const PREVIEW_FPS = 30;
+/** With the preview off and no stream, only the sky clock needs ticking. */
+const IDLE_FPS = 10;
+/** Longer gaps mean the app was suspended; lightning resumes without a backlog. */
+const RESUME_GAP_MS = 500;
+
+function loopFps(): number {
+  const { wled, ui } = useSimStore.getState();
+  const streamFps = wled.enabled ? Math.max(1, wled.fps) : 0;
+  if (ui.mobilePreview === false) return streamFps || IDLE_FPS;
+  return Math.max(PREVIEW_FPS, streamFps);
+}
+
+/**
+ * One paced loop for the phone: each tick advances the sky clock, then
+ * shades, streams, and (optionally) draws the same frame. Runs at the
+ * stream rate rather than the display's 60-120 Hz.
+ */
+function PacedFrames() {
+  const advance = useThree((s) => s.advance);
+  useEffect(() => {
+    const release = claimSkyClock();
+    let raf = 0;
+    let due = 0;
+    let lastTick = performance.now();
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      if (now + 2 < due) return;
+      const period = 1000 / loopFps();
+      due = due + period < now ? now + period : due + period;
+      const gap = now - lastTick;
+      lastTick = now;
+      if (gap > RESUME_GAP_MS) sharedLightningController.pauseClock(performance.now());
+      stepSkyClock(gap);
+      advance(now / 1000);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(raf);
+      release();
+    };
+  }, [advance]);
+  return null;
+}
+
+/** Takes over drawing so the GPU idles while the preview is off. */
+function PreviewRenderGate({ enabled }: { enabled: boolean }) {
+  useFrame(({ gl, scene, camera }) => {
+    if (enabled) gl.render(scene, camera);
+  }, 1);
+  return null;
+}
+
 function Preview() {
+  const showPreview = useSimStore((s) => s.ui.mobilePreview !== false);
   return (
-    <Canvas
-      camera={{ position: [0.3, 0.16, 0.4], fov: 45, near: 0.01, far: 100 }}
-      dpr={[1, 1.5]}
-      gl={{ antialias: true }}
-    >
+    <>
+      <Canvas
+        frameloop="never"
+        camera={{ position: [0.3, 0.16, 0.4], fov: 45, near: 0.01, far: 100 }}
+        dpr={[1, 1.5]}
+        gl={{ antialias: true, powerPreference: "low-power" }}
+      >
+        <PacedFrames />
+        <PreviewRenderGate enabled={showPreview} />
+        <PreviewScene />
+      </Canvas>
+      {showPreview ? null : (
+        <div className="m-preview-off">Preview off · LEDs keep streaming</div>
+      )}
+    </>
+  );
+}
+
+function PreviewScene() {
+  return (
+    <>
       <color attach="background" args={["#0a0a0c"]} />
       <SkyDome />
       <Lights hideCones />
@@ -90,7 +162,7 @@ function Preview() {
         minDistance={0.15}
         maxDistance={4}
       />
-    </Canvas>
+    </>
   );
 }
 
@@ -147,6 +219,8 @@ function Header() {
 function StreamTab() {
   const wled = useSimStore((s) => s.wled);
   const setWled = useSimStore((s) => s.setWled);
+  const showPreview = useSimStore((s) => s.ui.mobilePreview !== false);
+  const setUi = useSimStore((s) => s.setUi);
   const status = useStreamStatus();
   const native = isNativeApp();
   const [hostText, setHostText] = useState(wled.host);
@@ -227,6 +301,15 @@ function StreamTab() {
           value={wled.fps}
           onChange={(fps) => setWled({ fps })}
         />
+        <SwitchRow
+          label="Live preview"
+          checked={showPreview}
+          onChange={(mobilePreview) => setUi({ mobilePreview })}
+        />
+        <div className="m-hint">
+          Turning the preview off saves battery. Keep the app open: iOS pauses
+          streaming when the phone locks or another app is in front.
+        </div>
       </Card>
     </>
   );

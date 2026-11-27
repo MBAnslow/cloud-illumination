@@ -823,6 +823,8 @@ export interface UiParams {
   showCloud: boolean;
   showStream: boolean;
   showControllerMic: boolean;
+  /** Phone layout: draw the 3D preview. Off saves battery; LEDs still stream. */
+  mobilePreview: boolean;
 }
 
 /** Built-in microphone on the GLEDOPTO controller, via WLED sound sync. */
@@ -1294,6 +1296,7 @@ const DEFAULTS = {
     showCloud: false,
     showStream: false,
     showControllerMic: false,
+    mobilePreview: true,
   } as UiParams,
   controllerMic: {
     armed: false,

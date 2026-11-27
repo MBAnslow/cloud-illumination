@@ -66,6 +66,18 @@ function clamp01(v: number): number {
   return v;
 }
 const STREAM_BYTE_DEADBAND = 1;
+/** Occlusion is re-traced once the sun or moon has moved about 0.25°. */
+const OCCLUSION_REUSE_RATIO = 0.004;
+
+function sameRefs(a: readonly unknown[], b: readonly unknown[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function lightBarelyMoved(prev: Vector3, next: Vector3): boolean {
+  return prev.distanceTo(next) <= OCCLUSION_REUSE_RATIO * Math.max(1e-3, next.length());
+}
 
 function rotateY(v: [number, number, number], radians: number): [number, number, number] {
   const c = Math.cos(radians);
@@ -457,8 +469,14 @@ export function Leds() {
     }
   }, [buffers.n]);
 
+  const occlusionCacheRef = useRef<{
+    sun: Vector3;
+    moon: Vector3;
+    deps: unknown[];
+  } | null>(null);
+
   // Per-frame: shade and push colors to GPU + WLED.
-  const lastSendRef = useRef(0);
+  const nextSendRef = useRef(0);
   useFrame((_, delta) => {
     const mesh = meshRef.current;
     if (!mesh) return;
@@ -501,7 +519,32 @@ export function Leds() {
       ];
       const pyramidBlocked =
         1 - Math.max(0, Math.min(1, mapping.pyramidLightOpacity));
-      for (let i = 0; i < buffers.n; i++) {
+      const occlusionDeps = [
+        buffers,
+        positionsVersionRef.current,
+        archOccluder,
+        meshOccluder,
+        orientedGaussians,
+        mapping.bumpLightOpacity,
+        mapping.pyramidLightOpacity,
+        strand.ledSize,
+        meshTarget.scale,
+      ];
+      const cached = occlusionCacheRef.current;
+      const occlusionFresh =
+        !!cached &&
+        sameRefs(cached.deps, occlusionDeps) &&
+        lightBarelyMoved(cached.sun, sunLocalPointV) &&
+        lightBarelyMoved(cached.moon, moonLocalPointV);
+      if (!occlusionFresh) {
+        occlusionCacheRef.current = {
+          sun: sunLocalPointV.clone(),
+          moon: moonLocalPointV.clone(),
+          deps: occlusionDeps,
+        };
+      }
+      const occlusionCount = occlusionFresh ? 0 : buffers.n;
+      for (let i = 0; i < occlusionCount; i++) {
         if (!buffers.validPositions[i]) {
           buffers.sunTransmission[i] = 1;
           buffers.moonTransmission[i] = 1;
@@ -626,6 +669,7 @@ export function Leds() {
         buffers.moonTransmission[i] = moonDomeTransmission * moonPyramidTransmission;
       }
     } else {
+      occlusionCacheRef.current = null;
       buffers.sunTransmission.fill(1);
       buffers.moonTransmission.fill(1);
     }
@@ -949,7 +993,9 @@ export function Leds() {
     if (wled.enabled) {
       const now = performance.now();
       const minDelta = 1000 / Math.max(1, wled.fps);
-      if (now - lastSendRef.current >= minDelta) {
+      // Frames land on display-refresh boundaries, so pace against a
+      // deadline (with 2 ms slack) to hold the chosen rate on average.
+      if (now + 2 >= nextSendRef.current) {
         const level = Math.max(0, Math.min(1, wled.brightness ?? 1));
         let out: Uint8Array = buffers.colorBytes;
         if (level < 0.999) {
@@ -962,7 +1008,8 @@ export function Leds() {
           }
         }
         if (wledClient.send(out)) {
-          lastSendRef.current = now;
+          const due = nextSendRef.current + minDelta;
+          nextSendRef.current = due < now ? now + minDelta : due;
         }
       }
     }

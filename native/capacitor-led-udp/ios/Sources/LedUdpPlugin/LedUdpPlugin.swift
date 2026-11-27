@@ -21,6 +21,7 @@ public class LedUdpPlugin: CAPPlugin, CAPBridgedPlugin {
     private var targetHost: String?
     private var targetPort: UInt16 = 0
     private var ready = false
+    private var lastSendErrorAt = Date.distantPast
 
     @objc func open(_ call: CAPPluginCall) {
         guard let host = call.getString("host"), !host.isEmpty else {
@@ -32,8 +33,9 @@ public class LedUdpPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("invalid port")
             return
         }
+        let restart = call.getBool("restart") ?? false
         queue.async {
-            if self.connection != nil, self.targetHost == host, self.targetPort == rawPort {
+            if !restart, self.connection != nil, self.targetHost == host, self.targetPort == rawPort {
                 call.resolve()
                 return
             }
@@ -47,6 +49,19 @@ public class LedUdpPlugin: CAPPlugin, CAPBridgedPlugin {
             next.stateUpdateHandler = { [weak self, weak next] state in
                 guard let self = self, let next = next, next === self.connection else { return }
                 self.handle(state)
+            }
+            // A ready UDP flow can lose its Wi-Fi path (walking out of range)
+            // without leaving the ready state.
+            next.viabilityUpdateHandler = { [weak self, weak next] viable in
+                guard let self = self, let next = next, next === self.connection,
+                      next.state == .ready else { return }
+                self.ready = viable
+                self.notifyListeners(
+                    "state",
+                    data: viable
+                        ? ["state": "ready"]
+                        : ["state": "waiting", "error": "Lost the controller's Wi-Fi"]
+                )
             }
             self.connection = next
             self.targetHost = host
@@ -69,7 +84,10 @@ public class LedUdpPlugin: CAPPlugin, CAPBridgedPlugin {
             connection.batch {
                 for encoded in packets {
                     guard let data = Data(base64Encoded: encoded) else { continue }
-                    connection.send(content: data, completion: .idempotent)
+                    connection.send(content: data, completion: .contentProcessed { error in
+                        guard let error = error, connection === self.connection else { return }
+                        self.reportSendError(error)
+                    })
                 }
             }
             call.resolve(["sent": true])
@@ -92,6 +110,14 @@ public class LedUdpPlugin: CAPPlugin, CAPBridgedPlugin {
             UIApplication.shared.isIdleTimerDisabled = enabled
             call.resolve()
         }
+    }
+
+    /// One report a second at most; a refused port fails every datagram.
+    private func reportSendError(_ error: NWError) {
+        let now = Date()
+        guard now.timeIntervalSince(lastSendErrorAt) >= 1 else { return }
+        lastSendErrorAt = now
+        notifyListeners("state", data: ["state": "sendError", "error": error.localizedDescription])
     }
 
     private func handle(_ state: NWConnection.State) {

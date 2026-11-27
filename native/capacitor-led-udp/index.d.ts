@@ -1,6 +1,14 @@
 import type { PluginListenerHandle } from "@capacitor/core";
 
-export type LedUdpState = "setup" | "preparing" | "ready" | "waiting" | "failed" | "closed" | "unknown";
+export type LedUdpState =
+  | "setup"
+  | "preparing"
+  | "ready"
+  | "waiting"
+  | "failed"
+  | "closed"
+  | "sendError"
+  | "unknown";
 
 export interface LedUdpStateEvent {
   state: LedUdpState;
@@ -8,8 +16,8 @@ export interface LedUdpStateEvent {
 }
 
 export interface LedUdpPlugin {
-  /** Opens (or reuses) a UDP flow to the controller over Wi-Fi. */
-  open(options: { host: string; port: number }): Promise<void>;
+  /** Opens (or reuses) a UDP flow to the controller over Wi-Fi. `restart` always builds a new flow. */
+  open(options: { host: string; port: number; restart?: boolean }): Promise<void>;
   /** Sends base64-encoded datagrams in one batch. Resolves `sent: false` until the flow is ready. */
   send(options: { packets: string[] }): Promise<{ sent: boolean }>;
   close(): Promise<void>;
