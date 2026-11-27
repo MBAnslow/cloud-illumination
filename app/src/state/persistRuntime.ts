@@ -8,7 +8,10 @@ import defaultConfigYaml from "../../../cloud-led-config.yaml?raw";
 import { applySnapshot, currentSnapshot, useSimStore } from "../state";
 import { saveSnapshot } from "./persistence";
 import { autosaveBoundFileIfPermitted, yamlToSnapshot } from "./fileIO";
-import { yamlBelongsToThisProject } from "../storageScope";
+import { scopedStorageKey, yamlBelongsToThisProject } from "../storageScope";
+import { isNativeApp, WLED_AP_HOST } from "../wled/nativeStream";
+
+const BUNDLED_CONFIG_KEY = scopedStorageKey("cloudIllumination.bundledConfig");
 
 const AUTOSAVE_MS = 400;
 
@@ -19,6 +22,8 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 export function startPersistence(): void {
   if (started) return;
   started = true;
+
+  const native = isNativeApp();
 
   useSimStore.subscribe((state, previous) => {
     const colorAuthoringChanged =
@@ -33,7 +38,7 @@ export function startPersistence(): void {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       saveSnapshot(currentSnapshot());
-      void autosaveBoundFileIfPermitted();
+      if (!native) void autosaveBoundFileIfPermitted();
     }, AUTOSAVE_MS);
   });
 
@@ -51,9 +56,47 @@ export function startPersistence(): void {
     if (document.visibilityState === "hidden") flush();
   });
 
+  if (native) {
+    applyBundledConfigOnce();
+    return;
+  }
   // This repo's cloud-led-config.yaml is the session. A browser save from
   // another checkout is never read.
   void loadThisRepoConfig();
+}
+
+function hashText(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
+}
+
+/**
+ * The iOS app ships the repo YAML inside the build. It is applied when a
+ * new build carries a different file, so edits made on the phone survive
+ * relaunches until the next build.
+ */
+function applyBundledConfigOnce(): void {
+  if (!yamlBelongsToThisProject(defaultConfigYaml)) return;
+  const hash = hashText(defaultConfigYaml);
+  let applied: string | null = null;
+  try {
+    applied = localStorage.getItem(BUNDLED_CONFIG_KEY);
+  } catch {
+    // Storage unavailable: apply the bundled file every launch.
+  }
+  if (applied === hash) return;
+  applySnapshot(yamlToSnapshot(defaultConfigYaml));
+  useSimStore.getState().setWled({ host: WLED_AP_HOST });
+  saveSnapshot(currentSnapshot());
+  try {
+    localStorage.setItem(BUNDLED_CONFIG_KEY, hash);
+  } catch {
+    // Next launch re-applies the bundled file.
+  }
 }
 
 async function loadThisRepoConfig(): Promise<void> {

@@ -116,6 +116,7 @@ export function Leds() {
   const dummy = useMemo(() => new Object3D(), []);
   const tmpColor = useMemo(() => new Color(), []);
   const stableBytesRef = useRef<Uint8Array | null>(null);
+  const dimmedBytesRef = useRef<Uint8Array | null>(null);
   const locatedSet = useMemo(
     () => new Set(ledLocator.highlighted),
     [ledLocator.highlighted],
@@ -949,7 +950,18 @@ export function Leds() {
       const now = performance.now();
       const minDelta = 1000 / Math.max(1, wled.fps);
       if (now - lastSendRef.current >= minDelta) {
-        if (wledClient.send(buffers.colorBytes)) {
+        const level = Math.max(0, Math.min(1, wled.brightness ?? 1));
+        let out: Uint8Array = buffers.colorBytes;
+        if (level < 0.999) {
+          if (!dimmedBytesRef.current || dimmedBytesRef.current.length !== byteCount) {
+            dimmedBytesRef.current = new Uint8Array(byteCount);
+          }
+          out = dimmedBytesRef.current;
+          for (let i = 0; i < byteCount; i++) {
+            out[i] = (buffers.colorBytes[i] * level + 0.5) | 0;
+          }
+        }
+        if (wledClient.send(out)) {
           lastSendRef.current = now;
         }
       }

@@ -21,7 +21,7 @@ function clamp01(v: number): number {
  * shading uses to keep the visual ellipsoid in sync with the LEDs as the
  * `distance` slider is dragged.
  */
-export function Lights() {
+export function Lights({ hideCones = false }: { hideCones?: boolean } = {}) {
   const ambient = useSimStore((s) => s.ambient);
   const sky = useSimStore((s) => s.sky);
   const cloud = useSimStore((s) => s.cloud);
@@ -166,7 +166,7 @@ export function Lights() {
             <sphereGeometry args={[0.07, 16, 12]} />
             <meshBasicMaterial color={skyLighting.moonColor} />
           </mesh>
-          {sky.showSpreadCones && (
+          {sky.showSpreadCones && !hideCones && (
             <>
               <mesh position={sunCone.center} quaternion={sunCone.quat}>
                 <coneGeometry args={[sunCone.radius, sunCone.len, 36, 1, true]} />

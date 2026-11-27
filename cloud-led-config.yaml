@@ -49,11 +49,11 @@ sky:
   enabled: true
   visualizationAmount: 1
   autoPlay: false
-  timeHours: 7.374428934813146
+  timeHours: 22.567686252673408
   cycleSeconds: 180
   ambientScale: 3
   sunScale: 2.93
-  moonScale: 1.15
+  moonScale: 0.88
   sunSpread: 0.64
   moonSpread: 0.6
   sunBeamFocus: 0.88
@@ -135,7 +135,7 @@ sky:
     - id: moon-omqxfw-mvqvwhbi
       timeHours: 23.40900289803718
       swatchId: custom
-      color: "#f2f4dc"
+      color: "#bec0aa"
       intensity: 2
     - id: moon-sgxf9f-mvqvwxa6
       timeHours: 18.763603696098563
@@ -166,7 +166,7 @@ sky:
       color: "#6e9dc4"
       intensity: 0.63
     - id: ambient-atmosphere-goldenHour
-      timeHours: 22.06380743871727
+      timeHours: 20.608208152469658
       swatchId: custom
       color: "#364b87"
       intensity: 0.23
@@ -189,9 +189,9 @@ sky:
       swatchId: custom
       color: "#4f4945"
     - id: ambient-v7e58q-mw0w6xh5
-      timeHours: 22.91016427104723
+      timeHours: 16.016401118718285
       swatchId: custom
-      color: "#131725"
+      color: "#252a3c"
       intensity: 0.96
     - id: ambient-q1a8ho-mw0w8f7x
       timeHours: 6.972848543305288
@@ -276,7 +276,7 @@ sky:
       swatchId: custom
       color: "#000000"
   rimEnabled: true
-  rimScale: 0.92
+  rimScale: 0.41
   rimWidth: 1
   ambientOcclusion: 1
   ambientShadowFloor: 0
@@ -289,25 +289,23 @@ sky:
 wled:
   host: http://10.0.9.70/
   fps: 26
-  enabled: true
-lightning:
   enabled: false
+  brightness: 1
+lightning:
+  enabled: true
   colors:
     main:
       - id: lcs-ctd1ic
         t: 0
-        color: "#cfe7ff"
-      - id: lcs-ukdzeq
-        t: 1
-        color: "#e8f4ff"
+        color: "#ffffff"
     highlight1:
       - id: lcs-w0oznl
         t: 0
-        color: "#5794ff"
+        color: "#dbe8ff"
     highlight2:
       - id: lcs-o6bhtp
         t: 0
-        color: "#49fd76"
+        color: "#fff8c7"
   intensityRange:
     - 2.29
     - 3

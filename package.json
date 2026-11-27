@@ -5,13 +5,16 @@
   "description": "LED mapping, day/night cycles, and lighting effects for the inside of clouds, streamed to WLED.",
   "workspaces": [
     "app",
-    "relay"
+    "relay",
+    "native/capacitor-led-udp"
   ],
   "scripts": {
     "dev": "concurrently -k -n app,relay -c blue,magenta \"npm:dev --workspace app\" \"npm:dev --workspace relay\"",
     "dev:app": "npm run dev --workspace app",
     "dev:relay": "npm run dev --workspace relay",
-    "build": "npm run build --workspace app && npm run build --workspace relay"
+    "build": "npm run build --workspace app && npm run build --workspace relay",
+    "ios": "npm run ios --workspace app",
+    "ios:open": "npm run ios:open --workspace app"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

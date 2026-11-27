@@ -1,0 +1,23 @@
+{
+  "name": "capacitor-led-udp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Sends E1.31 LED frames from the iOS app straight to the WLED controller over Wi-Fi.",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "type": "module",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "Package.swift",
+    "ios/"
+  ],
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    }
+  },
+  "peerDependencies": {
+    "@capacitor/core": "^8.6.0"
+  }
+}

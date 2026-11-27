@@ -1,0 +1,9 @@
+{
+  "appId": "com.mbanslow.cloudillumination",
+  "appName": "Cloud Illumination",
+  "webDir": "dist",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0a0a0c"
+  }
+}

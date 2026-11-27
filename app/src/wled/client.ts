@@ -1,4 +1,11 @@
 import { sanitizeHost, updateWledStatus } from "../stream/wledStatus";
+import {
+  isNativeApp,
+  sendNativeFrame,
+  setNativeTarget,
+  startNativeStream,
+  stopNativeStream,
+} from "./nativeStream";
 
 /**
  * Thin WebSocket client that streams a Uint8Array of RGB triplets to the
@@ -16,6 +23,8 @@ export class WledStreamClient {
   private wantOpen = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private lastTarget: { host: string; port: number } | null = null;
+  /** In the iOS app, frames go to the native UDP plugin instead of the relay. */
+  private readonly native = isNativeApp();
 
   public framesSent = 0;
   public framesDropped = 0;
@@ -27,11 +36,20 @@ export class WledStreamClient {
   start() {
     this.wantOpen = true;
     updateWledStatus({ enabled: true, lastError: null });
+    if (this.native) {
+      startNativeStream();
+      return;
+    }
     this.openSocket();
   }
 
   stop() {
     this.wantOpen = false;
+    if (this.native) {
+      stopNativeStream();
+      updateWledStatus({ enabled: false, connected: false });
+      return;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -51,6 +69,10 @@ export class WledStreamClient {
     const cleanHost = sanitizeHost(host);
     this.lastTarget = { host: cleanHost, port };
     updateWledStatus({ target: cleanHost, port });
+    if (this.native) {
+      setNativeTarget(cleanHost);
+      return;
+    }
     this.sendControl();
   }
 
@@ -67,6 +89,16 @@ export class WledStreamClient {
   }
 
   send(buf: Uint8Array): boolean {
+    if (this.native) {
+      if (!this.wantOpen || !sendNativeFrame(buf)) {
+        this.framesDropped++;
+        updateWledStatus({ framesDropped: this.framesDropped });
+        return false;
+      }
+      this.framesSent++;
+      updateWledStatus({ framesSent: this.framesSent });
+      return true;
+    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       this.framesDropped++;
       updateWledStatus({ framesDropped: this.framesDropped });

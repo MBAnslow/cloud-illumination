@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useSimStore } from "../state";
 import { sharedLightningController } from "../lighting/lightning";
+import { isNativeApp } from "./nativeStream";
 import {
   configureControllerMic,
   onControllerMicEvent,
@@ -9,7 +10,13 @@ import {
 } from "./controllerMicClient";
 
 /** Keeps the controller-mic gate in step with the store and flashes lightning. */
-export function ControllerMicRuntime(): null {
+export function ControllerMicRuntime() {
+  if (isNativeApp()) return null;
+  return <DesktopControllerMic />;
+}
+
+/** The controller mic arrives through the desktop relay only. */
+function DesktopControllerMic(): null {
   const mic = useSimStore((s) => s.controllerMic);
   useEffect(() => {
     startControllerMicClient();

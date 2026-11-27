@@ -53,7 +53,7 @@ export default defineConfig({
       allow: [path.resolve(import.meta.dirname, "..")],
     },
     watch: {
-      ignored: ["**/cloud-led-config.yaml"],
+      ignored: ["**/cloud-led-config.yaml", "**/ios/**"],
     },
   },
 });

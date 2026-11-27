@@ -8,6 +8,7 @@ import { LedViewModePanel } from "./components/LedViewModePanel";
 import { LightningPanel } from "./components/LightningPanel";
 import { ControllerMicPanel } from "./components/ControllerMicPanel";
 import { ControllerMicRuntime } from "./wled/ControllerMicRuntime";
+import { isNativeApp, WLED_AP_HOST } from "./wled/nativeStream";
 import { TimeOfDayPanel } from "./components/TimeOfDayPanel";
 import { CloudPanel } from "./components/CloudPanel";
 import { PresetsPanel } from "./components/PresetsPanel";
@@ -22,8 +23,14 @@ import { LightningVolumeGuide } from "./scene/LightningVolume";
 import { Lights } from "./scene/Lights";
 import { SkyDome } from "./scene/SkyDome";
 import { useSimStore } from "./state";
+import { MobileApp, useMobileLayout } from "./mobile/MobileApp";
 
 export default function App() {
+  const mobile = useMobileLayout();
+  return mobile ? <MobileApp /> : <DesktopApp />;
+}
+
+function DesktopApp() {
   const ui = useSimStore((s) => s.ui);
   const setUi = useSimStore((s) => s.setUi);
   return (
@@ -48,7 +55,7 @@ export default function App() {
       <SkyTimeline />
       <LedViewModePanel />
       <LightningPanel visible={ui.showLightning} />
-      <ControllerMicPanel visible={ui.showControllerMic} />
+      <ControllerMicPanel visible={ui.showControllerMic && !isNativeApp()} />
       <ControllerMicRuntime />
       <TimeOfDayPanel visible={ui.showTimeOfDay} />
       <CloudPanel visible={ui.showCloud} />
@@ -189,6 +196,16 @@ function TopBar() {
             spellCheck={false}
           />
         </label>
+        {isNativeApp() && (
+          <button
+            type="button"
+            onClick={() => setWled({ host: WLED_AP_HOST })}
+            style={topToggleStyle(wled.host === WLED_AP_HOST)}
+            title="Send to the controller's own access point (WLED-AP)"
+          >
+            Controller Wi‑Fi
+          </button>
+        )}
         <label style={wledFieldStyle} title="Stream frames per second">
           FPS
           <input
@@ -372,13 +389,15 @@ function Footer({
         >
           {showLightning ? "▾" : "▸"} Lightning
         </button>
-        <button
-          onClick={onToggleControllerMic}
-          style={footerToggleStyle(showControllerMic)}
-          title="Toggle the GLEDOPTO microphone panel"
-        >
-          {showControllerMic ? "▾" : "▸"} Controller mic
-        </button>
+        {!isNativeApp() && (
+          <button
+            onClick={onToggleControllerMic}
+            style={footerToggleStyle(showControllerMic)}
+            title="Toggle the GLEDOPTO microphone panel"
+          >
+            {showControllerMic ? "▾" : "▸"} Controller mic
+          </button>
+        )}
         <button
           onClick={onToggleStream}
           style={footerToggleStyle(showStream)}

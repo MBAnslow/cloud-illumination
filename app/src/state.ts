@@ -719,6 +719,8 @@ export interface WledParams {
   host: string;
   fps: number;
   enabled: boolean;
+  /** Output dimmer applied to streamed bytes only, 0–1. */
+  brightness: number;
 }
 
 export interface SimState {
@@ -1113,7 +1115,7 @@ const DEFAULTS = {
     rimScale: 1,
     rimWidth: 0.4,
   } as SkyParams,
-  wled: { host: "192.168.1.50", fps: 30, enabled: false } as WledParams,
+  wled: { host: "192.168.1.50", fps: 30, enabled: false, brightness: 1 } as WledParams,
   lightning: {
     enabled: false,
     colors: buildDefaultLightningColors(),
