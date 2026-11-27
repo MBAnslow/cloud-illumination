@@ -7,7 +7,9 @@
  * Single object store keyed by sample id.
  */
 
-const DB_NAME = "cloudLeds.samples";
+import { scopedDbName } from "../storageScope";
+
+const DB_NAME = scopedDbName("cloudLeds.samples");
 const STORE = "blobs";
 const DB_VERSION = 1;
 

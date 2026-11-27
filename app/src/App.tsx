@@ -6,6 +6,8 @@ import { StreamMatrix } from "./components/StreamMatrix";
 import { DayCyclePanel } from "./components/DayCyclePanel";
 import { LedViewModePanel } from "./components/LedViewModePanel";
 import { LightningPanel } from "./components/LightningPanel";
+import { ControllerMicPanel } from "./components/ControllerMicPanel";
+import { ControllerMicRuntime } from "./wled/ControllerMicRuntime";
 import { TimeOfDayPanel } from "./components/TimeOfDayPanel";
 import { CloudPanel } from "./components/CloudPanel";
 import { PresetsPanel } from "./components/PresetsPanel";
@@ -29,10 +31,14 @@ export default function App() {
       <TopBar />
       <Footer
         showLightning={ui.showLightning}
+        showControllerMic={ui.showControllerMic}
         showTimeOfDay={ui.showTimeOfDay}
         showCloud={ui.showCloud}
         showStream={ui.showStream}
         onToggleLightning={() => setUi({ showLightning: !ui.showLightning })}
+        onToggleControllerMic={() =>
+          setUi({ showControllerMic: !ui.showControllerMic })
+        }
         onToggleTimeOfDay={() => setUi({ showTimeOfDay: !ui.showTimeOfDay })}
         onToggleCloud={() => setUi({ showCloud: !ui.showCloud })}
         onToggleStream={() => setUi({ showStream: !ui.showStream })}
@@ -42,6 +48,8 @@ export default function App() {
       <SkyTimeline />
       <LedViewModePanel />
       <LightningPanel visible={ui.showLightning} />
+      <ControllerMicPanel visible={ui.showControllerMic} />
+      <ControllerMicRuntime />
       <TimeOfDayPanel visible={ui.showTimeOfDay} />
       <CloudPanel visible={ui.showCloud} />
       <Histogram />
@@ -301,19 +309,23 @@ const footerToggleStyle = (active: boolean): React.CSSProperties => ({
 
 function Footer({
   showLightning,
+  showControllerMic,
   showTimeOfDay,
   showCloud,
   showStream,
   onToggleLightning,
+  onToggleControllerMic,
   onToggleTimeOfDay,
   onToggleCloud,
   onToggleStream,
 }: {
   showLightning: boolean;
+  showControllerMic: boolean;
   showTimeOfDay: boolean;
   showCloud: boolean;
   showStream: boolean;
   onToggleLightning: () => void;
+  onToggleControllerMic: () => void;
   onToggleTimeOfDay: () => void;
   onToggleCloud: () => void;
   onToggleStream: () => void;
@@ -359,6 +371,13 @@ function Footer({
           title="Toggle Lightning panel"
         >
           {showLightning ? "▾" : "▸"} Lightning
+        </button>
+        <button
+          onClick={onToggleControllerMic}
+          style={footerToggleStyle(showControllerMic)}
+          title="Toggle the GLEDOPTO microphone panel"
+        >
+          {showControllerMic ? "▾" : "▸"} Controller mic
         </button>
         <button
           onClick={onToggleStream}

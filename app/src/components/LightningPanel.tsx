@@ -75,6 +75,16 @@ const LIGHTNING_TOOLTIPS: Record<string, string> = {
   "Strobe duty": "Fraction of each strobe cycle for which the sprite is visible.",
   "Light falloff":
     "Distance over which LEDs near a bolt receive its glow, scaled to the LED arches.",
+  Lightning: "Core colour of the bolt channel.",
+  Flash: "Colour of the return stroke and re-strikes.",
+  "Channel width": "How far the bolt core lights neighbouring LEDs, in metres.",
+  "Channel curve": "How sharply the core falls off. 1 is linear; higher stays bright then drops.",
+  "Min cluster": "Drop lit groups smaller than this many neighbouring LEDs.",
+  "Flash glow": "How strongly the return stroke lights LEDs beyond the channel.",
+  "Flash reach": "How far the return-stroke halo extends, in metres.",
+  "Re-strikes": "Extra return strokes after the leader finishes.",
+  "Flash delay": "Hold after the leader before the return stroke.",
+  "Flash decay": "How long the afterglow takes to fade, sampled per bolt.",
   Segments: "Number of line segments used to draw each jagged bolt.",
   Jitter: "Range of sideways randomness applied to the bolt path.",
   "Travel (m/s)": "Range of propagation speeds sampled per bolt; slower bolts remain visible longer.",
@@ -251,6 +261,24 @@ export function LightningPanel({ visible = true }: { visible?: boolean }) {
             </label>
           ))}
         </div>
+        <div style={{ display: "flex", gap: 16, paddingBottom: 8 }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 10 }}>
+            Lightning
+            <ColorInput
+              compact
+              color={lightning.boltColor}
+              onChange={(boltColor) => upd({ boltColor })}
+            />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 10 }}>
+            Flash
+            <ColorInput
+              compact
+              color={lightning.secondaryColor}
+              onChange={(secondaryColor) => upd({ secondaryColor })}
+            />
+          </label>
+        </div>
         <div style={colStyle}>
             <RangeRow
               label="Intensity"
@@ -297,6 +325,91 @@ export function LightningPanel({ visible = true }: { visible?: boolean }) {
                 })
               }
               formatValue={(v) => `${v.toFixed(3)} m`}
+            />
+            <SliderRow
+              label="Channel width"
+              min={0}
+              max={0.1}
+              step={0.002}
+              value={lightning.falloffDistance}
+              onChange={(v) =>
+                upd({ falloffDistance: Math.max(0, Math.min(0.1, v)) })
+              }
+              formatValue={(v) => `${v.toFixed(3)} m`}
+            />
+            <SliderRow
+              label="Channel curve"
+              min={0.25}
+              max={8}
+              step={0.05}
+              value={lightning.falloffCurve}
+              onChange={(v) =>
+                upd({ falloffCurve: Math.max(0.25, Math.min(8, v)) })
+              }
+              formatValue={(v) =>
+                Math.abs(v - 1) < 0.03 ? "linear" : `γ ${v.toFixed(2)}`
+              }
+            />
+            <SliderRow
+              label="Min cluster"
+              min={1}
+              max={12}
+              step={1}
+              value={lightning.minCluster}
+              onChange={(v) =>
+                upd({ minCluster: Math.max(1, Math.min(12, Math.round(v))) })
+              }
+              formatValue={(v) => (v <= 1 ? "off" : `${v.toFixed(0)} LEDs`)}
+            />
+            <SliderRow
+              label="Flash glow"
+              min={0}
+              max={0.1}
+              step={0.002}
+              value={lightning.flashGlow}
+              onChange={(v) => upd({ flashGlow: Math.max(0, Math.min(0.1, v)) })}
+              formatValue={(v) => v.toFixed(3)}
+            />
+            <SliderRow
+              label="Flash reach"
+              min={0.005}
+              max={0.1}
+              step={0.002}
+              value={lightning.flashReach}
+              onChange={(v) =>
+                upd({ flashReach: Math.max(0.005, Math.min(0.1, v)) })
+              }
+              formatValue={(v) => `${v.toFixed(3)} m`}
+            />
+            <SliderRow
+              label="Re-strikes"
+              min={0}
+              max={5}
+              step={1}
+              value={lightning.restrikes}
+              onChange={(v) => upd({ restrikes: Math.round(v) })}
+              formatValue={(v) => `up to ${v.toFixed(0)}`}
+            />
+            <SliderRow
+              label="Flash delay"
+              min={0}
+              max={1500}
+              step={10}
+              value={lightning.flashDelayMs}
+              onChange={(v) =>
+                upd({ flashDelayMs: Math.max(0, Math.min(1500, v)) })
+              }
+              formatValue={(v) => `${v.toFixed(0)} ms`}
+            />
+            <RangeRow
+              label="Flash decay"
+              min={20}
+              max={250}
+              step={10}
+              low={lightning.afterglowRange[0]}
+              high={lightning.afterglowRange[1]}
+              onChange={(lo, hi) => upd({ afterglowRange: [lo, hi] })}
+              format={(lo, hi) => `${Math.round(lo)} – ${Math.round(hi)} ms`}
             />
             <SliderRow
               label="Segments"

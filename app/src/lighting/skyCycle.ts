@@ -15,6 +15,9 @@ export interface SkyLighting {
   moonColor: string;
   moonIntensity: number;
   moonDirection: Vec3;
+  rimColor: string;
+  rimSunIntensity: number;
+  rimMoonIntensity: number;
 }
 
 const TAU = Math.PI * 2;
@@ -140,6 +143,40 @@ export function interpolateChannel(
   return lerpHex(a.color, b.color, t);
 }
 
+/** Brightness pinned on the stops. Null when none of them set one. */
+export function interpolateChannelIntensity(
+  stops: SkyChannelStop[],
+  hour: number,
+): number | null {
+  if (!stops.some((s) => typeof s.intensity === "number")) return null;
+  if (stops.length === 1) return Math.max(0, stops[0].intensity ?? 1);
+  const sorted = [...stops].sort((a, b) => a.timeHours - b.timeHours);
+  const h = normalizeHour(hour);
+  let a = sorted[sorted.length - 1];
+  let b = sorted[0];
+  let aHour = a.timeHours - 24;
+  let bHour = b.timeHours;
+  if (h >= sorted[0].timeHours && h <= sorted[sorted.length - 1].timeHours) {
+    for (let i = 0; i < sorted.length - 1; i++) {
+      if (h >= sorted[i].timeHours && h <= sorted[i + 1].timeHours) {
+        a = sorted[i];
+        b = sorted[i + 1];
+        aHour = a.timeHours;
+        bHour = b.timeHours;
+        break;
+      }
+    }
+  } else if (h > sorted[sorted.length - 1].timeHours) {
+    aHour = sorted[sorted.length - 1].timeHours;
+    bHour = sorted[0].timeHours + 24;
+    a = sorted[sorted.length - 1];
+    b = sorted[0];
+  }
+  const span = Math.max(1e-6, bHour - aHour);
+  const t = clamp01((h - aHour) / span);
+  return Math.max(0, (a.intensity ?? 1) + ((b.intensity ?? 1) - (a.intensity ?? 1)) * t);
+}
+
 /**
  * Returns physically plausible sun/moon vectors, plus the three colors
  * from the current position along each channel's timeline. Sun and moon
@@ -189,9 +226,21 @@ export function computeSkyLighting(sky: SkyParams): SkyLighting {
   const sunBase = 1.1 * sunVisible + 0.35 * twilightSun;
   const moonBase = 0.75 * moonVisible + 0.2 * twilightMoon;
 
-  const ambientIntensity = ambientBase * sky.ambientScale * vis;
-  const sunIntensity = clamp01(sunBase * sky.sunScale) * 1.6 * vis;
-  const moonIntensity = clamp01(moonBase * sky.moonScale) * 0.95 * vis;
+  const sunStopIntensity = interpolateChannelIntensity(sky.sunStops, hour);
+  const moonStopIntensity = interpolateChannelIntensity(sky.moonStops, hour);
+  const ambientStopIntensity = interpolateChannelIntensity(sky.ambientStops, hour);
+  const rimStopIntensity = interpolateChannelIntensity(sky.rimStops ?? [], hour);
+  const rawRimColor = interpolateChannel(sky.rimStops ?? [], hour, "#ffffff");
+  const ambientIntensity =
+    (ambientStopIntensity ?? ambientBase) * sky.ambientScale * vis;
+  const sunIntensity =
+    clamp01(sunBase) * Math.max(0, sky.sunScale) * (sunStopIntensity ?? 1.6) * vis;
+  const moonIntensity =
+    clamp01(moonBase) * Math.max(0, sky.moonScale) * (moonStopIntensity ?? 0.95) * vis;
+  const rimLevel = sky.rimEnabled
+    ? Math.max(0, rimStopIntensity ?? 1) * Math.max(0, sky.rimScale ?? 1) * vis
+    : 0;
+  const sunMix = smoothstep(-0.2, 0.2, sunVisible - moonVisible);
 
   const ambientColorFinal = saturateHex(rawAmbientColor, 1.08 + twilight * 0.25);
   // Preserve user-selected sun/moon hue in LED output; intensity already
@@ -214,5 +263,8 @@ export function computeSkyLighting(sky: SkyParams): SkyLighting {
     moonColor: rawMoonColor,
     moonIntensity,
     moonDirection,
+    rimColor: rawRimColor,
+    rimSunIntensity: rimLevel * sunMix,
+    rimMoonIntensity: rimLevel * (1 - sunMix),
   };
 }

@@ -28,10 +28,13 @@ import { getMeshBlob } from "../mapping/meshAsset";
 import {
   clearConfigHandle,
   getConfigHandle,
-  putConfigHandle,
 } from "./configHandleStorage";
+import { yamlBelongsToThisProject } from "../storageScope";
 
-const HEADER = "# cloud-point-cloud-led — application state\n";
+const HEADER =
+  "# cloud-illumination — application state\n" +
+  "# storage-scope: cloud-illumination\n";
+const REPO_CONFIG_URL = "/__cloud-illumination-config";
 const SUGGESTED_NAME = "cloud-led-config.yaml";
 const YAML_MIME = "application/x-yaml";
 
@@ -151,22 +154,19 @@ export interface SaveOptions {
 }
 
 /**
- * Silently write the live snapshot to the bound YAML handle when the
- * File System Access API already has write permission. Never prompts.
- * Used by the autosave path so breath / panel edits persist to disk.
+ * Write the live snapshot to this repo's cloud-led-config.yaml.
+ * The dev server only accepts a file stamped for cloud-illumination,
+ * and it only writes that one path.
  */
 export async function autosaveBoundFileIfPermitted(): Promise<boolean> {
-  if (!fileAccessSupported()) return false;
-  const handle = await getConfigHandle();
-  if (!handle) return false;
+  const yaml = snapshotToYaml(currentSnapshot());
   try {
-    const permissionHandle = handle as FileSystemFileHandle & {
-      queryPermission: (opts: { mode: "readwrite" }) => Promise<PermissionState>;
-    };
-    const status = await permissionHandle.queryPermission({ mode: "readwrite" });
-    if (status !== "granted") return false;
-    await writeYamlToHandle(handle, snapshotToYaml(currentSnapshot()));
-    return true;
+    const res = await fetch(REPO_CONFIG_URL, {
+      method: "PUT",
+      headers: { "Content-Type": "text/yaml" },
+      body: yaml,
+    });
+    return res.ok;
   } catch {
     return false;
   }
@@ -180,6 +180,12 @@ export async function autosaveBoundFileIfPermitted(): Promise<boolean> {
  */
 export async function saveToFile(opts: SaveOptions = {}): Promise<void> {
   const yaml = snapshotToYaml(currentSnapshot());
+  if (!opts.forcePicker) {
+    const saved = await autosaveBoundFileIfPermitted();
+    if (!saved) throw new Error("Could not write cloud-led-config.yaml in this repo");
+    saveSnapshot(currentSnapshot());
+    return;
+  }
   if (fileAccessSupported()) {
     let handle: FileSystemFileHandle | null = opts.forcePicker
       ? null
@@ -205,7 +211,7 @@ export async function saveToFile(opts: SaveOptions = {}): Promise<void> {
       }
     }
     await writeYamlToHandle(handle, yaml);
-    await putConfigHandle(handle);
+    await clearConfigHandle();
     saveSnapshot(currentSnapshot());
     return;
   }
@@ -262,14 +268,16 @@ export async function loadFromFile(): Promise<LoadResult | null> {
     const file = await handle.getFile();
     fileName = file.name;
     text = await file.text();
-    // Bind subsequent saves to this file too.
-    await putConfigHandle(handle);
+    await clearConfigHandle();
   } else {
     text = await pickTextFallback();
     fileName = "(uploaded)";
     if (!text) return null;
     // No handle to bind in the fallback path.
     await clearConfigHandle();
+  }
+  if (!yamlBelongsToThisProject(text)) {
+    throw new Error(`${fileName || "That file"} is not this project's config`);
   }
   const snap = yamlToSnapshot(text);
   applySnapshot(snap);
@@ -293,6 +301,10 @@ export async function reloadBoundFileIfPossible(): Promise<LoadResult | null> {
   try {
     const file = await handle.getFile();
     const text = await file.text();
+    if (!yamlBelongsToThisProject(text)) {
+      await clearConfigHandle();
+      return null;
+    }
     const snap = yamlToSnapshot(text);
     applySnapshot(snap);
     saveSnapshot(currentSnapshot());

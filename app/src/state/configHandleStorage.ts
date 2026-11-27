@@ -5,7 +5,9 @@
  * file when permission is still granted; Save reuses the same handle.
  */
 
-const DB_NAME = "cloudLeds.configHandle";
+import { scopedDbName } from "../storageScope";
+
+const DB_NAME = scopedDbName("cloudLeds.configHandle");
 const STORE = "handles";
 const DB_VERSION = 1;
 const KEY = "lastConfig";

@@ -730,6 +730,25 @@ export function Leds() {
             transmission: buffers.moonTransmission,
           },
         );
+        const rimWidth = sky.rimWidth ?? 0.4;
+        if (sky.rimEnabled && skyLighting.rimSunIntensity > 0.001) {
+          timeLights.push({
+            type: "rim",
+            direction: skyLighting.sunDirection,
+            color: linearHex(skyLighting.rimColor),
+            intensity: skyLighting.rimSunIntensity,
+            width: rimWidth,
+          });
+        }
+        if (sky.rimEnabled && skyLighting.rimMoonIntensity > 0.001) {
+          timeLights.push({
+            type: "rim",
+            direction: skyLighting.moonDirection,
+            color: linearHex(skyLighting.rimColor),
+            intensity: skyLighting.rimMoonIntensity,
+            width: rimWidth,
+          });
+        }
       }
       shadeLeds(
         buffers.positions,

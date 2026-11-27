@@ -13,7 +13,9 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { MeshSurfaceSampler } from "three/examples/jsm/math/MeshSurfaceSampler.js";
 
-const DB_NAME = "cloudLeds.meshes";
+import { scopedDbName } from "../storageScope";
+
+const DB_NAME = scopedDbName("cloudLeds.meshes");
 const STORE = "blobs";
 const DB_VERSION = 1;
 

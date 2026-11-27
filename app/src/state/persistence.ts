@@ -13,13 +13,16 @@ import type {
   MeshTargetParams,
   SkyParams,
   UiParams,
+  ControllerMicParams,
   StrandParams,
   WledParams,
 } from "../state";
 
+import { scopedStorageKey } from "../storageScope";
+
 /** Bumped whenever the shape of the saved snapshot changes incompatibly. */
 const SCHEMA_VERSION = 1;
-const STORAGE_KEY = "cloudIllumination.settings.v1";
+const STORAGE_KEY = scopedStorageKey("cloudIllumination.settings.v1");
 
 export interface Snapshot {
   version: typeof SCHEMA_VERSION;
@@ -39,6 +42,7 @@ export interface Snapshot {
   mapping?: MappingParams;
   mesh?: MeshTargetParams;
   ui?: UiParams;
+  controllerMic?: ControllerMicParams;
 }
 
 export function saveSnapshot(snap: Omit<Snapshot, "version">): void {

@@ -48,17 +48,10 @@ export interface BoltStrike {
   path: Float32Array;
   /** Weaker side branches spawned from interior main-path vertices. */
   branches: BoltBranch[];
-  /**
-   * Three RGB stops baked at spawn from a palette track
-   * (main → highlight1 → highlight2). Interpolated across the flash.
-   */
-  colorStops: [
-    [number, number, number],
-    [number, number, number],
-    [number, number, number],
-  ];
-  /** Mean of the three palette colours, baked at spawn for tint blend. */
-  paletteTint: [number, number, number];
+  /** Linear RGB of the bolt channel, baked at spawn. */
+  coreColor: [number, number, number];
+  /** Linear RGB of the stroke flash around the bolt, baked at spawn. */
+  flashColor: [number, number, number];
   /**
    * Frozen [0,1] draw mapped through the birth intensityRange each frame
    * so the strike keeps a stable character as the storm timeline moves.
@@ -76,6 +69,17 @@ export interface BoltStrike {
   thunderDelayMs: number;
   /** Stereo pan (−1…+1) baked at spawn from timeline sample. */
   pan: number;
+  /** LED tail length sampled from afterglowRange at spawn. */
+  afterglowMs: number;
+  /** Time for the leader tip to cross the whole main path. */
+  travelMs: number;
+  /** Return stroke + re-strikes, timed from birth. */
+  pulses: StrokePulse[];
+}
+
+export interface StrokePulse {
+  atMs: number;
+  amp: number;
 }
 
 /** Orthographic projection axis through the cloud AABB (sign = view direction). */
@@ -314,10 +318,60 @@ function pointSegmentDistSq(
  * first ~25% of the flash window, then stays fully deployed for the
  * remainder. Returns a value in [0, 1].
  */
-export function boltTravelHead(age: number, durationMs: number): number {
+export function boltTravelHead(age: number, travelMs: number): number {
   if (age < 0) return 0;
-  const travelMs = Math.max(30, durationMs * 0.25);
-  return Math.min(1, age / travelMs);
+  return Math.min(1, age / Math.max(1, travelMs));
+}
+
+const STROKE_ATTACK_MS = 4;
+const RESIDUAL_LEVEL = 0.1;
+const RESTRIKE_GAP_MS: [number, number] = [55, 140];
+const LEADER_HOLD_LEVEL = 0.6;
+
+export function sampleStrokePulses(travelMs: number, maxRestrikes: number): StrokePulse[] {
+  const pulses: StrokePulse[] = [{ atMs: travelMs, amp: 1 }];
+  const max = Math.max(0, Math.floor(maxRestrikes));
+  const count = Math.floor(rand() * (max + 1));
+  let at = travelMs;
+  let amp = 1;
+  for (let i = 0; i < count; i++) {
+    at += RESTRIKE_GAP_MS[0] + rand() * (RESTRIKE_GAP_MS[1] - RESTRIKE_GAP_MS[0]);
+    amp *= 0.55 + rand() * 0.35;
+    pulses.push({ atMs: at, amp });
+  }
+  return pulses;
+}
+
+export function strokeLevel(
+  age: number,
+  pulses: StrokePulse[],
+  tauMs: number,
+  durationMs: number,
+): number {
+  if (pulses.length === 0 || age < pulses[0]!.atMs || age > durationMs) return 0;
+  const tau = Math.max(10, tauMs);
+  let v = 0;
+  for (const p of pulses) {
+    const t = age - p.atMs;
+    if (t < 0) continue;
+    v +=
+      p.amp *
+      (t < STROKE_ATTACK_MS ? t / STROKE_ATTACK_MS : Math.exp(-(t - STROKE_ATTACK_MS) / tau));
+  }
+  const first = pulses[0]!.atMs;
+  const remain = Math.max(1, durationMs - first);
+  const fade = 1 - (age - first) / remain;
+  return v + RESIDUAL_LEVEL * fade * fade;
+}
+
+export function strikeDurationMs(travelMs: number, pulses: StrokePulse[], tauMs: number): number {
+  const last = pulses.length > 0 ? pulses[pulses.length - 1]!.atMs : travelMs;
+  return Math.max(30, travelMs * 4, last + Math.max(10, tauMs) * 5);
+}
+
+function linearBolt(hex: string): [number, number, number] {
+  const c = hexToVec3(hex);
+  return [srgbChannelToLinear(c[0]), srgbChannelToLinear(c[1]), srgbChannelToLinear(c[2])];
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -582,89 +636,165 @@ export function plotChannelMax(channel: LightningPlotChannel): number {
   }
 }
 
-/**
- * Light LEDs near a polyline path. `ageOffsetMs` delays ignition (used so
- * side branches only start once the main tip reaches their fork).
- * `strength` scales the RGB write relative to the main bolt.
- */
+interface PathLight {
+  path: Float32Array;
+  ageOffsetMs: number;
+  segTravel: number;
+  strength: number;
+  leaderTauMs: number;
+  holdUntilMs: number;
+  stroke: number;
+  invCutoff: number;
+  cutoffSq: number;
+  curve: number;
+  invReach: number;
+  flashGlow: number;
+}
+
 function accumulatePathContribution(
   positions: Float32Array,
   n: number,
   out: Float32Array,
-  path: Float32Array,
   age: number,
-  durationMs: number,
-  ageOffsetMs: number,
-  segTravel: number,
-  strength: number,
-  cr: number,
-  cg: number,
-  cb: number,
-  invFalloff: number,
-  cutoffSq: number,
+  light: PathLight,
+  core: [number, number, number],
+  flash: [number, number, number],
 ): void {
+  const { path, ageOffsetMs, segTravel, strength, stroke } = light;
   const localAge0 = age - ageOffsetMs;
   if (localAge0 < 0 || strength <= 0) return;
   const totalSegs = path.length / 3 - 1;
   if (totalSegs <= 0) return;
-  const litSegs = Math.min(
-    totalSegs,
-    Math.ceil(localAge0 / Math.max(1e-3, segTravel)),
-  );
+  const litSegs = Math.min(totalSegs, Math.ceil(localAge0 / Math.max(1e-3, segTravel)));
   if (litSegs <= 0) return;
-
-  const segEnv = new Float32Array(litSegs);
-  const attack = 0.06;
+  const segLeader = new Float32Array(litSegs);
+  const segFlash = new Float32Array(litSegs);
+  const attackMs = 16;
+  const tau = Math.max(20, light.leaderTauMs);
+  let anyLit = false;
   for (let seg = 0; seg < litSegs; seg++) {
-    const arrival = ageOffsetMs + seg * segTravel;
-    const localAge = age - arrival;
-    const localLife = Math.max(1, durationMs - arrival);
-    const lu = localAge / localLife;
-    if (lu < 0 || lu > 1) {
-      segEnv[seg] = 0;
-      continue;
+    const localAge = age - (ageOffsetMs + seg * segTravel);
+    if (localAge < 0) continue;
+    let leader = localAge < attackMs ? localAge / attackMs : Math.exp(-(localAge - attackMs) / tau);
+    if (light.holdUntilMs > 0 && localAge >= attackMs) {
+      const hold = age < light.holdUntilMs ? 1 : Math.exp(-(age - light.holdUntilMs) / tau);
+      leader = Math.max(leader, LEADER_HOLD_LEVEL * hold);
     }
-    segEnv[seg] =
-      lu < attack
-        ? lu / attack
-        : Math.exp((-3.5 * (lu - attack)) / (1 - attack));
+    segFlash[seg] = stroke;
+    segLeader[seg] = Math.max(0, leader - stroke);
+    if (leader + segFlash[seg] > 1e-3) anyLit = true;
   }
-
-  const sr = cr * strength;
-  const sg = cg * strength;
-  const sb = cb * strength;
-
+  if (!anyLit) return;
+  const { invCutoff, cutoffSq, curve, invReach } = light;
+  const glowLevel = light.flashGlow * stroke;
+  const glowCutoff = 6 / invReach;
+  const glowCutoffSq = glowLevel > 1e-4 ? glowCutoff * glowCutoff : 0;
+  const cr = core[0] * strength;
+  const cg = core[1] * strength;
+  const cb = core[2] * strength;
+  const fr = flash[0] * strength;
+  const fg = flash[1] * strength;
+  const fb = flash[2] * strength;
   for (let i = 0; i < n; i++) {
     const i3 = i * 3;
     const px = positions[i3];
     const py = positions[i3 + 1];
     const pz = positions[i3 + 2];
-    let acc = 0;
+    let lead = 0;
+    let lit = 0;
+    let nearestSq = Infinity;
     for (let seg = 0; seg < litSegs; seg++) {
-      const e = segEnv[seg];
+      const e = segLeader[seg] + segFlash[seg];
       if (e <= 1e-3) continue;
       const a3 = seg * 3;
       const b3 = a3 + 3;
-      const d2 = pointSegmentDistSq(
-        px,
-        py,
-        pz,
-        path[a3],
-        path[a3 + 1],
-        path[a3 + 2],
-        path[b3],
-        path[b3 + 1],
-        path[b3 + 2],
-      );
-      if (d2 >= cutoffSq) continue;
-      const prox = Math.exp(-Math.sqrt(d2) * invFalloff);
-      acc += e * prox;
+      const d2 = pointSegmentDistSq(px, py, pz, path[a3], path[a3 + 1], path[a3 + 2], path[b3], path[b3 + 1], path[b3 + 2]);
+      if (d2 < nearestSq) nearestSq = d2;
+      if (d2 < cutoffSq) {
+        const w = Math.pow(1 - Math.sqrt(d2) * invCutoff, curve);
+        if (e * w > lit) {
+          lit = e * w;
+          lead = segLeader[seg] * w;
+        }
+      }
     }
-    if (acc <= 0) continue;
-    const k = acc > 1 ? 1 + Math.log(acc) * 0.35 : acc;
-    out[i3] += sr * k;
-    out[i3 + 1] += sg * k;
-    out[i3 + 2] += sb * k;
+    const glow = nearestSq < glowCutoffSq ? glowLevel * Math.exp(-Math.sqrt(nearestSq) * invReach) : 0;
+    const flashK = lit - lead + glow;
+    if (lead + flashK <= 0) continue;
+    out[i3] += cr * lead + fr * flashK;
+    out[i3 + 1] += cg * lead + fg * flashK;
+    out[i3 + 2] += cb * lead + fb * flashK;
+  }
+}
+
+let ledNeighbourKey = "";
+let ledNeighbourIndex: Int32Array = new Int32Array();
+let ledNeighbourStart: Int32Array = new Int32Array();
+
+function neighbourGraph(positions: Float32Array, n: number) {
+  let checksum = 0;
+  for (let i = 0; i < Math.min(n, 8); i++) checksum += positions[i * 3] + positions[i * 3 + 1];
+  const key = `${n}:${checksum.toFixed(4)}`;
+  if (key === ledNeighbourKey) return { start: ledNeighbourStart, index: ledNeighbourIndex };
+  const reach = 0.035;
+  const reachSq = reach * reach;
+  const lists: number[][] = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i++) {
+    const ax = positions[i * 3], ay = positions[i * 3 + 1], az = positions[i * 3 + 2];
+    for (let j = i + 1; j < n; j++) {
+      const dx = ax - positions[j * 3];
+      const dy = ay - positions[j * 3 + 1];
+      const dz = az - positions[j * 3 + 2];
+      if (dx * dx + dy * dy + dz * dz <= reachSq) {
+        lists[i].push(j);
+        lists[j].push(i);
+      }
+    }
+  }
+  const start = new Int32Array(n + 1);
+  const index: number[] = [];
+  for (let i = 0; i < n; i++) {
+    start[i] = index.length;
+    index.push(...lists[i]);
+  }
+  start[n] = index.length;
+  ledNeighbourKey = key;
+  ledNeighbourStart = start;
+  ledNeighbourIndex = Int32Array.from(index);
+  return { start, index: ledNeighbourIndex };
+}
+
+export function dropStrayClusters(positions: Float32Array, n: number, out: Float32Array, minCluster: number): void {
+  let peak = 0;
+  for (let i = 0; i < n * 3; i++) if (out[i] > peak) peak = out[i];
+  if (peak <= 1e-6) return;
+  const litLevel = peak * 0.03;
+  const { start, index } = neighbourGraph(positions, n);
+  const isLit = (i: number) => out[i * 3] > litLevel || out[i * 3 + 1] > litLevel || out[i * 3 + 2] > litLevel;
+  const seen = new Uint8Array(n);
+  const stack: number[] = [];
+  const members: number[] = [];
+  for (let s = 0; s < n; s++) {
+    if (seen[s] || !isLit(s)) continue;
+    seen[s] = 1;
+    stack.push(s);
+    members.length = 0;
+    while (stack.length > 0) {
+      const i = stack.pop()!;
+      members.push(i);
+      for (let k = start[i]; k < start[i + 1]; k++) {
+        const j = index[k];
+        if (seen[j] || !isLit(j)) continue;
+        seen[j] = 1;
+        stack.push(j);
+      }
+    }
+    if (members.length >= minCluster) continue;
+    for (const i of members) {
+      out[i * 3] = 0;
+      out[i * 3 + 1] = 0;
+      out[i * 3 + 2] = 0;
+    }
   }
 }
 
@@ -978,8 +1108,11 @@ export class LightningController {
     );
     const speed = kind === "strike" ? speedBase * 2.2 : speedBase;
     const pathLen = polylineLength(path);
-    const travelMsRaw = (pathLen / speed) * 1000;
-    const duration = Math.max(30, travelMsRaw * 4);
+    const travelMs = Math.max(30, (pathLen / speed) * 1000);
+    const afterglowMs = Math.max(20, Math.min(250, sampleRange(params.afterglowRange)));
+    const flashDelayMs = Math.max(0, Math.min(1500, params.flashDelayMs ?? 0));
+    const pulses = sampleStrokePulses(travelMs + flashDelayMs, params.restrikes ?? 2);
+    const duration = strikeDurationMs(travelMs, pulses, afterglowMs);
     const branchProb = Math.max(0, Math.min(1, live.subFlashes));
     // Ground strikes branch a bit less often — force is in the trunk + flood.
     const branches = sampleSurfaceBranches(
@@ -1003,15 +1136,17 @@ export class LightningController {
     });
     const boltGain =
       Math.max(0, live.boltGain) * (kind === "strike" ? 1.6 : 1);
-    const palette = sampleLightningColorTracks(params.colors, 0);
     this.strikes.push({
       bornMs: nowMs,
       durationMs: duration,
       kind,
       path,
       branches,
-      colorStops: paletteColorStops(palette),
-      paletteTint: paletteTintRgb(palette),
+      coreColor: linearBolt(params.boltColor || "#ffffff"),
+      flashColor: linearBolt(params.secondaryColor || "#f2f9be"),
+      afterglowMs,
+      travelMs,
+      pulses,
       intensity01,
       intensityRange,
       intensity,
@@ -1047,75 +1182,52 @@ export class LightningController {
         const totalSegs = path.length / 3 - 1;
         if (totalSegs <= 0) continue;
 
-        const u = age / s.durationMs;
-        // Ground strikes remain path-local. They get a modestly wider halo
-        // than in-cloud flashes, but never a whole-cloud wash.
-        const baseFall = Math.max(1e-4, Math.min(0.2, params.falloffDistance));
-        const falloff =
-          s.kind === "strike" ? Math.min(0.3, baseFall * 1.5) : baseFall;
-        const invFalloff = 1 / falloff;
+        const baseFall = Math.max(1e-4, Math.min(0.1, params.falloffDistance));
+        const falloff = s.kind === "strike" ? Math.min(0.3, baseFall * 1.5) : baseFall;
         const cutoff = 5.5 * falloff;
-        const cutoffSq = cutoff * cutoff;
-
-        // Progressive travel: the tip races along the polyline during the
-        // first ~25% of the flash. Each segment "ignites" as the tip enters
-        // it and then fades independently until the strike expires.
-        const travelMs = Math.max(30, s.durationMs * 0.25);
-        const segTravel = travelMs / totalSegs;
-
-        const peak =
-          mapIntensity01(s.intensityRange, s.intensity01) * flashBrightness(u);
-        const strikeGain = Math.max(0, peak);
-        const rampColor = sampleColorRamp(s.colorStops, u);
-        const tint = s.paletteTint;
-        const cr0 = rampColor[0] * 0.55 + tint[0] * 0.45;
-        const cg0 = rampColor[1] * 0.55 + tint[1] * 0.45;
-        const cb0 = rampColor[2] * 0.55 + tint[2] * 0.45;
-        const cr = cr0 * strikeGain;
-        const cg = cg0 * strikeGain;
-        const cb = cb0 * strikeGain;
-
-        accumulatePathContribution(
-          positions,
-          n,
-          out,
+        const reach = Math.max(0.005, Math.min(0.1, params.flashReach ?? 0.08));
+        const segTravel = s.travelMs / totalSegs;
+        const stroke = strokeLevel(age, s.pulses, s.afterglowMs, s.durationMs);
+        const mainLight: PathLight = {
           path,
-          age,
-          s.durationMs,
-          0,
+          ageOffsetMs: 0,
           segTravel,
-          s.kind === "strike" ? 1.35 : 1,
-          cr,
-          cg,
-          cb,
-          invFalloff,
-          cutoffSq,
-        );
-
+          strength: s.kind === "strike" ? 1.35 : 1,
+          leaderTauMs: s.afterglowMs,
+          holdUntilMs: (s.pulses[0]?.atMs ?? 0) > s.travelMs ? s.pulses[0]!.atMs : 0,
+          stroke,
+          invCutoff: 1 / cutoff,
+          cutoffSq: cutoff * cutoff,
+          curve: Math.max(0.25, Math.min(8, params.falloffCurve ?? 5.5)),
+          invReach: 1 / reach,
+          flashGlow: Math.max(0, Math.min(0.1, params.flashGlow ?? 0.1)),
+        };
+        const strikeGain = Math.max(0, mapIntensity01(s.intensityRange, s.intensity01));
+        const core: [number, number, number] = [
+          s.coreColor[0] * strikeGain,
+          s.coreColor[1] * strikeGain,
+          s.coreColor[2] * strikeGain,
+        ];
+        const flash: [number, number, number] = [
+          s.flashColor[0] * strikeGain,
+          s.flashColor[1] * strikeGain,
+          s.flashColor[2] * strikeGain,
+        ];
+        accumulatePathContribution(positions, n, out, age, mainLight, core, flash);
         for (const branch of s.branches) {
           const forkDelay = branch.forkVertex * segTravel;
           if (age < forkDelay) continue;
-          const branchSegs = branch.path.length / 3 - 1;
-          if (branchSegs <= 0) continue;
-          const branchSegTravel = segTravel;
-          accumulatePathContribution(
-            positions,
-            n,
-            out,
-            branch.path,
-            age,
-            s.durationMs,
-            forkDelay,
-            branchSegTravel,
-            branch.strength,
-            cr,
-            cg,
-            cb,
-            invFalloff,
-            cutoffSq,
-          );
+          if (branch.path.length / 3 - 1 <= 0) continue;
+          accumulatePathContribution(positions, n, out, age, {
+            ...mainLight,
+            path: branch.path,
+            ageOffsetMs: forkDelay,
+            strength: branch.strength,
+          }, core, flash);
         }
       }
+      const minCluster = Math.max(1, Math.round(params.minCluster ?? 1));
+      if (minCluster > 1) dropStrayClusters(positions, n, out, minCluster);
     }
 
     if (hasSprites) {
@@ -1187,13 +1299,7 @@ export class LightningController {
   ): [number, number, number] {
     const age = nowMs - strike.bornMs;
     const u = strike.durationMs > 0 ? age / strike.durationMs : 0;
-    const rampColor = sampleColorRamp(strike.colorStops, u);
-    const tint = strike.paletteTint;
-    return [
-      rampColor[0] * 0.55 + tint[0] * 0.45,
-      rampColor[1] * 0.55 + tint[1] * 0.45,
-      rampColor[2] * 0.55 + tint[2] * 0.45,
-    ];
+    return strike.coreColor;
   }
 }
 

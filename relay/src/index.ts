@@ -1,5 +1,7 @@
-import { createSocket } from "node:dgram";
+import { createSocket, type Socket } from "node:dgram";
+import { networkInterfaces } from "node:os";
 import { WebSocketServer, type WebSocket } from "ws";
+import { parseWledAudioPacket } from "./wledAudioPacket.js";
 
 const WS_PORT = Number(process.env.WS_PORT ?? 7890);
 /** WLED live input on this controller is E1.31, not DDP. */
@@ -117,6 +119,8 @@ wss.on("connection", (ws: WebSocket) => {
           session.host = msg.host;
           session.loggedFirstPacket = false;
           console.log(`[wled] target -> ${session.host} (E1.31 :${E131_PORT})`);
+        } else if (isAudioListenMessage(msg)) {
+          listenForControllerMic(msg.port);
         }
       } catch (err) {
         console.warn("[ws] bad control message", err);
@@ -194,10 +198,138 @@ udp.bind(0, () => {
   );
 });
 
+function broadcastJson(payload: unknown): void {
+  const text = JSON.stringify(payload);
+  for (const client of clients) {
+    if (client.readyState === 1) client.send(text);
+  }
+}
+
+function isAudioListenMessage(data: unknown): data is { type: "wledAudioListen"; port: number } {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    (data as { type?: unknown }).type === "wledAudioListen" &&
+    typeof (data as { port?: unknown }).port === "number"
+  );
+}
+
+const AUDIO_GROUP = "239.0.0.1";
+const AUDIO_PORT = 11988;
+let audioSock: Socket | null = null;
+let audioPort = AUDIO_PORT;
+let audioListening = false;
+let audioError: string | null = null;
+let audioPackets = 0;
+
+function lanIpv4(): string[] {
+  const out: string[] = [];
+  for (const list of Object.values(networkInterfaces())) {
+    for (const info of list ?? []) {
+      const v4 = info.family === "IPv4";
+      if (!v4 || info.internal) continue;
+      if (info.address.startsWith("169.254.")) continue;
+      out.push(info.address);
+    }
+  }
+  return out;
+}
+
+function audioStatusPayload() {
+  return {
+    type: "wledAudioStatus" as const,
+    port: audioPort,
+    listening: audioListening,
+    error: audioError,
+    packets: audioPackets,
+  };
+}
+
+function listenForControllerMic(port: number) {
+  const next = Math.round(port);
+  if (!Number.isFinite(next) || next < 1024 || next > 65535) return;
+  if (audioSock && audioPort === next && audioListening) return;
+  if (audioSock) {
+    audioSock.close();
+    audioSock = null;
+  }
+  audioPort = next;
+  audioListening = false;
+  audioError = null;
+  const sock = createSocket({ type: "udp4", reuseAddr: true });
+  audioSock = sock;
+  sock.on("error", (err) => {
+    audioError = err.message;
+    audioListening = false;
+    console.error("[gledopto] mic listen error", err);
+    broadcastJson(audioStatusPayload());
+  });
+  // Forward mic summaries at about 20 Hz. A fresh beat flag is sent
+  // immediately so the trigger latency is bounded by the packet rate.
+  const FRAME_INTERVAL_MS = 50;
+  let lastForwardAt = 0;
+  let lastForwardedPeak = false;
+  sock.on("message", (msg) => {
+    const parsed = parseWledAudioPacket(msg);
+    if (!parsed) return;
+    audioPackets++;
+    audioError = null;
+    if (audioPackets === 1 || audioPackets % 1000 === 0) {
+      console.log(
+        `[gledopto] mic v${parsed.version} level ${parsed.sampleSmth.toFixed(0)} peak ${parsed.samplePeak ? "yes" : "no"}`,
+      );
+    }
+    const now = Date.now();
+    const risingBeat = parsed.samplePeak && !lastForwardedPeak;
+    if (!risingBeat && now - lastForwardAt < FRAME_INTERVAL_MS) return;
+    lastForwardAt = now;
+    lastForwardedPeak = parsed.samplePeak;
+    broadcastJson({
+      type: "wledAudio",
+      version: parsed.version,
+      sampleRaw: parsed.sampleRaw,
+      sampleSmth: parsed.sampleSmth,
+      samplePeak: parsed.samplePeak,
+      fft: parsed.fft,
+      magnitude: parsed.magnitude,
+      majorPeakHz: parsed.majorPeakHz,
+      atMs: now,
+    });
+  });
+  sock.bind(next, () => {
+    const joined: string[] = [];
+    for (const address of lanIpv4()) {
+      try {
+        sock.addMembership(AUDIO_GROUP, address);
+        joined.push(address);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "multicast join failed";
+        console.error(`[gledopto] multicast join ${address} failed: ${message}`);
+      }
+    }
+    if (joined.length === 0) {
+      try {
+        sock.addMembership(AUDIO_GROUP);
+        joined.push("default");
+      } catch (err) {
+        audioError = err instanceof Error ? err.message : "multicast join failed";
+      }
+    }
+    audioListening = joined.length > 0;
+    console.log(
+      `[gledopto] listening for controller mic on udp://${AUDIO_GROUP}:${next} via ${joined.join(", ") || "none"}`,
+    );
+    broadcastJson(audioStatusPayload());
+  });
+}
+
+listenForControllerMic(AUDIO_PORT);
+
 const shutdown = () => {
   console.log("[relay] shutting down");
   wss.close();
   udp.close();
+  if (audioSock) audioSock.close();
   process.exit(0);
 };
 process.on("SIGINT", shutdown);

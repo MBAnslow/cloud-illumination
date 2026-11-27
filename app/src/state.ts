@@ -176,6 +176,15 @@ export interface LightningParams {
    * the cloud. Global (not keyframed).
    */
   falloffDistance: number;
+  falloffCurve: number;
+  minCluster: number;
+  flashReach: number;
+  flashGlow: number;
+  restrikes: number;
+  flashDelayMs: number;
+  afterglowRange: [number, number];
+  boltColor: string;
+  secondaryColor: string;
   /** Number of samples in a bolt polyline (jaggedness). */
   boltSegments: number;
   /** Per-strike lateral randomness range, [0,1]. Sampled per strike. */
@@ -428,7 +437,7 @@ export interface DirectionalLightParams {
 }
 
 /** Which sky channel a stop belongs to. */
-export type SkyChannel = "sun" | "moon" | "ambient";
+export type SkyChannel = "sun" | "moon" | "ambient" | "rim";
 
 /**
  * A single stop on one sky channel's timeline. Pins a single color
@@ -449,6 +458,8 @@ export interface SkyChannelStop {
   /** Preset id from `SKY_SWATCHES`, or "custom". */
   swatchId: string;
   color: string;
+  /** Optional brightness of this stop. Missing keeps the altitude envelope. */
+  intensity?: number;
 }
 
 export interface SkyParams {
@@ -505,6 +516,12 @@ export interface SkyParams {
   sunStops: SkyChannelStop[];
   /** Draggable moon-color timeline (independent from sun and ambient). */
   moonStops: SkyChannelStop[];
+  /** Grazing-edge colour across the day. */
+  rimStops: SkyChannelStop[];
+  rimEnabled: boolean;
+  rimScale: number;
+  /** How thick the silhouette band is, 0–1. */
+  rimWidth: number;
   /** Draggable ambient-color timeline (independent from sun and moon). */
   ambientStops: SkyChannelStop[];
 }
@@ -721,6 +738,7 @@ export interface SimState {
   mapping: MappingParams;
   mesh: MeshTargetParams;
   ui: UiParams;
+  controllerMic: ControllerMicParams;
   setEllipsoid: (e: Partial<EllipsoidParams>) => void;
   setCloud: (c: Partial<CloudParams>) => void;
   setCloudTop: (c: Partial<CloudTopParams>) => void;
@@ -749,6 +767,7 @@ export interface SimState {
   }) => void;
   setMesh: (m: Partial<MeshTargetParams>) => void;
   setUi: (u: Partial<UiParams>) => void;
+  setControllerMic: (patch: Partial<ControllerMicParams>) => void;
   addMappedLed: (dir: Vec3, pos?: Vec3, normal?: Vec3) => void;
   moveMappedLed: (index: number, dir: Vec3, pos?: Vec3, normal?: Vec3) => void;
   updateMappedLed: (index: number, patch: Partial<MappedLed>) => void;
@@ -801,6 +820,22 @@ export interface UiParams {
   showTimeOfDay: boolean;
   showCloud: boolean;
   showStream: boolean;
+  showControllerMic: boolean;
+}
+
+/** Built-in microphone on the GLEDOPTO controller, via WLED sound sync. */
+export interface ControllerMicParams {
+  armed: boolean;
+  port: number;
+  threshold: number;
+  hysteresis: number;
+  openHoldMs: number;
+  closeHoldMs: number;
+  beatCooldownMs: number;
+  /** Fire a cloud lightning flash when sound crosses the threshold. */
+  flashOnSound: boolean;
+  /** Fire a cloud lightning flash on each controller beat flag. */
+  flashOnBeat: boolean;
 }
 
 export type MappingMode = "ellipsoid" | "mesh";
@@ -975,7 +1010,17 @@ function seedColorFromSwatch(channel: SkyChannel, swatchId: string): string {
 
 export function buildDefaultChannelStops(channel: SkyChannel): SkyChannelStop[] {
   const seed =
-    channel === "sun" ? SUN_SEED : channel === "moon" ? MOON_SEED : AMBIENT_SEED;
+    channel === "sun"
+      ? SUN_SEED
+      : channel === "moon"
+        ? MOON_SEED
+        : channel === "rim"
+          ? ([
+              [6, "warmWhite"],
+              [12, "warmWhite"],
+              [18, "warmWhite"],
+            ] as Array<[number, string]>)
+          : AMBIENT_SEED;
   return seed.map(([hour, swatchId], i) => ({
     id: `${channel}-${i}-${swatchId}`,
     timeHours: hour,
@@ -1063,6 +1108,10 @@ const DEFAULTS = {
     sunStops: buildDefaultChannelStops("sun"),
     moonStops: buildDefaultChannelStops("moon"),
     ambientStops: buildDefaultChannelStops("ambient"),
+    rimStops: buildDefaultChannelStops("rim"),
+    rimEnabled: false,
+    rimScale: 1,
+    rimWidth: 0.4,
   } as SkyParams,
   wled: { host: "192.168.1.50", fps: 30, enabled: false } as WledParams,
   lightning: {
@@ -1131,7 +1180,16 @@ const DEFAULTS = {
     strikesPerMinute: 2,
     strikePerMinute: 0.5,
     spritesPerMinute: 1,
-    falloffDistance: 0.1,
+    falloffDistance: 0.01,
+    falloffCurve: 5.5,
+    minCluster: 3,
+    flashReach: 0.1,
+    flashGlow: 0.005,
+    restrikes: 5,
+    flashDelayMs: 250,
+    afterglowRange: [40, 140],
+    boltColor: "#ffffff",
+    secondaryColor: "#f2f9be",
     boltSegments: 10,
     boltJitterRange: [0.25, 0.55],
     travelSpeedRange: [0.5, 1],
@@ -1233,12 +1291,24 @@ const DEFAULTS = {
     showTimeOfDay: false,
     showCloud: false,
     showStream: false,
+    showControllerMic: false,
   } as UiParams,
+  controllerMic: {
+    armed: false,
+    port: 11988,
+    threshold: 48,
+    hysteresis: 16,
+    openHoldMs: 60,
+    closeHoldMs: 280,
+    beatCooldownMs: 120,
+    flashOnSound: true,
+    flashOnBeat: true,
+  } as ControllerMicParams,
 };
 
 function channelsFromLegacyStops(
   stops: LegacyTriStop[],
-): Pick<SkyParams, "sunStops" | "moonStops" | "ambientStops"> {
+): Pick<SkyParams, "sunStops" | "moonStops" | "ambientStops" | "rimStops"> {
   const mk = (channel: SkyChannel): SkyChannelStop[] =>
     stops.map((s, i) => ({
       id: `${channel}-legacy-${i}-${s.id}`,
@@ -1255,6 +1325,7 @@ function channelsFromLegacyStops(
     sunStops: mk("sun"),
     moonStops: mk("moon"),
     ambientStops: mk("ambient"),
+    rimStops: buildDefaultChannelStops("rim"),
   };
 }
 
@@ -1265,7 +1336,7 @@ function channelsFromLegacyStops(
  */
 function channelsFromLegacyPalette(
   palette: Record<string, { ambientColor?: string; sunColor?: string; moonColor?: string }>,
-): Pick<SkyParams, "sunStops" | "moonStops" | "ambientStops"> {
+): Pick<SkyParams, "sunStops" | "moonStops" | "ambientStops" | "rimStops"> {
   const phaseToHour: Record<string, number> = {
     night: 0,
     preDawn: 4.5,
@@ -1300,12 +1371,18 @@ function channelsFromLegacyPalette(
   };
   const sun = mk("sun");
   return sun.length > 0
-    ? { sunStops: sun, moonStops: mk("moon"), ambientStops: mk("ambient") }
+    ? {
+        sunStops: sun,
+        moonStops: mk("moon"),
+        ambientStops: mk("ambient"),
+        rimStops: buildDefaultChannelStops("rim"),
+      }
     : {
         sunStops: buildDefaultChannelStops("sun"),
         moonStops: buildDefaultChannelStops("moon"),
-        ambientStops: buildDefaultChannelStops("ambient"),
-      };
+      ambientStops: buildDefaultChannelStops("ambient"),
+      rimStops: buildDefaultChannelStops("rim"),
+    };
 }
 
 /**
@@ -1319,8 +1396,8 @@ function resolveChannelStops(
     stops?: LegacyTriStop[];
     palette?: Record<string, unknown>;
   },
-): Pick<SkyParams, "sunStops" | "moonStops" | "ambientStops"> {
-  let fallback: Pick<SkyParams, "sunStops" | "moonStops" | "ambientStops">;
+): Pick<SkyParams, "sunStops" | "moonStops" | "ambientStops" | "rimStops"> {
+  let fallback: Pick<SkyParams, "sunStops" | "moonStops" | "ambientStops" | "rimStops">;
   if (Array.isArray(savedSky.stops) && savedSky.stops.length > 0) {
     fallback = channelsFromLegacyStops(savedSky.stops);
   } else if (savedSky.palette && typeof savedSky.palette === "object") {
@@ -1335,6 +1412,7 @@ function resolveChannelStops(
       sunStops: DEFAULTS.sky.sunStops,
       moonStops: DEFAULTS.sky.moonStops,
       ambientStops: DEFAULTS.sky.ambientStops,
+      rimStops: DEFAULTS.sky.rimStops,
     };
   }
   return {
@@ -1347,6 +1425,9 @@ function resolveChannelStops(
     ambientStops: Array.isArray(savedSky.ambientStops)
       ? savedSky.ambientStops
       : fallback.ambientStops,
+    rimStops: Array.isArray(savedSky.rimStops)
+      ? savedSky.rimStops
+      : fallback.rimStops,
   };
 }
 
@@ -1832,6 +1913,12 @@ function resolveLightningVolume(
   };
 }
 
+function clampNum(value: unknown, fallback: number, lo: number, hi: number): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(lo, Math.min(hi, value))
+    : fallback;
+}
+
 function resolveLightning(input: unknown): LightningParams {
   const d = DEFAULTS.lightning;
   if (!input || typeof input !== "object") return d;
@@ -1969,6 +2056,16 @@ function resolveLightning(input: unknown): LightningParams {
       }
       return d.falloffDistance;
     })(),
+    falloffCurve: clampNum(saved.falloffCurve, d.falloffCurve, 0.25, 8),
+    minCluster: Math.round(clampNum(saved.minCluster, d.minCluster, 1, 12)),
+    flashReach: clampNum(saved.flashReach, d.flashReach, 0.005, 0.1),
+    flashGlow: clampNum(saved.flashGlow, d.flashGlow, 0, 0.1),
+    restrikes: Math.round(clampNum(saved.restrikes, d.restrikes, 0, 8)),
+    flashDelayMs: clampNum(saved.flashDelayMs, d.flashDelayMs, 0, 1500),
+    afterglowRange: asPair(saved.afterglowRange, d.afterglowRange),
+    boltColor: typeof saved.boltColor === "string" ? saved.boltColor : d.boltColor,
+    secondaryColor:
+      typeof saved.secondaryColor === "string" ? saved.secondaryColor : d.secondaryColor,
     boltJitterRange: asPairFromScalar(
       "boltJitterRange",
       "boltJitter",
@@ -2273,6 +2370,26 @@ function resolveMapping(input: unknown): MappingParams {
   };
 }
 
+function resolveControllerMic(input: unknown): ControllerMicParams {
+  const d = DEFAULTS.controllerMic;
+  const saved = (input ?? {}) as Partial<ControllerMicParams>;
+  const num = (value: number | undefined, fallback: number, min: number, max: number) => {
+    const n = typeof value === "number" && Number.isFinite(value) ? value : fallback;
+    return Math.max(min, Math.min(max, n));
+  };
+  return {
+    armed: typeof saved.armed === "boolean" ? saved.armed : d.armed,
+    port: Math.round(num(saved.port, d.port, 1024, 65535)),
+    threshold: num(saved.threshold, d.threshold, 1, 255),
+    hysteresis: num(saved.hysteresis, d.hysteresis, 0, 80),
+    openHoldMs: num(saved.openHoldMs, d.openHoldMs, 0, 400),
+    closeHoldMs: num(saved.closeHoldMs, d.closeHoldMs, 40, 1500),
+    beatCooldownMs: num(saved.beatCooldownMs, d.beatCooldownMs, 40, 600),
+    flashOnSound: typeof saved.flashOnSound === "boolean" ? saved.flashOnSound : d.flashOnSound,
+    flashOnBeat: typeof saved.flashOnBeat === "boolean" ? saved.flashOnBeat : d.flashOnBeat,
+  };
+}
+
 /** Seed the store from a localStorage snapshot if one exists. */
 function initialState() {
   const saved = loadSnapshot();
@@ -2315,6 +2432,7 @@ function initialState() {
     mapping: resolveMapping(saved.mapping),
     mesh: { ...DEFAULTS.mesh, ...(saved.mesh ?? {}) },
     ui: { ...DEFAULTS.ui, ...(saved.ui ?? {}) },
+    controllerMic: resolveControllerMic(saved.controllerMic),
   };
 }
 
@@ -2424,6 +2542,8 @@ export const useSimStore = create<SimState>((set) => ({
     }),
   setMesh: (m) => set((s) => ({ mesh: { ...s.mesh, ...m } })),
   setUi: (u) => set((s) => ({ ui: { ...s.ui, ...u } })),
+  setControllerMic: (patch) =>
+    set((s) => ({ controllerMic: resolveControllerMic({ ...s.controllerMic, ...patch }) })),
   addMappedLed: (dir, pos, normal) =>
     set((s) => {
       if (s.mapping.layout !== "manual") return {};
@@ -2570,6 +2690,7 @@ export function applySnapshot(snap: Snapshot): Snapshot {
   s.setMesh({ ...DEFAULTS.mesh, ...(snap.mesh ?? {}) });
   s.setCloudTop({ ...DEFAULTS.cloudTop, ...(snap.cloudTop ?? {}) });
   s.setUi({ ...DEFAULTS.ui, ...(snap.ui ?? {}) });
+  s.setControllerMic(resolveControllerMic(snap.controllerMic));
   return snap;
 }
 
@@ -2601,6 +2722,7 @@ export function currentSnapshot(): Omit<Snapshot, "version"> {
     mapping: s.mapping,
     mesh: s.mesh,
     ui: s.ui,
+    controllerMic: s.controllerMic,
   };
 }
 

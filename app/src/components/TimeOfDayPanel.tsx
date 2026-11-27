@@ -71,6 +71,32 @@ export function TimeOfDayPanel({ visible = true }: { visible?: boolean }) {
           onChange={(v) => upd({ ambientScale: v })}
           formatValue={(v) => v.toFixed(2)}
         />
+        <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
+          <input
+            type="checkbox"
+            checked={!!sky.rimEnabled}
+            onChange={(e) => upd({ rimEnabled: e.target.checked })}
+          />
+          Rim light
+        </label>
+        <SliderRow
+          label="Rim scale"
+          value={sky.rimScale ?? 1}
+          min={0}
+          max={2}
+          step={0.01}
+          onChange={(v) => upd({ rimScale: v })}
+          formatValue={(v) => v.toFixed(2)}
+        />
+        <SliderRow
+          label="Rim width"
+          value={sky.rimWidth ?? 0.4}
+          min={0}
+          max={1}
+          step={0.01}
+          onChange={(v) => upd({ rimWidth: v })}
+          formatValue={(v) => v.toFixed(2)}
+        />
         <SliderRow
           label="Sun scale"
           value={sky.sunScale}

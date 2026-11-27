@@ -61,10 +61,12 @@ function channelKey(channel: SkyChannel): keyof SkyParams {
     ? "sunStops"
     : channel === "moon"
       ? "moonStops"
-      : "ambientStops";
+      : channel === "rim"
+        ? "rimStops"
+        : "ambientStops";
 }
 
-const CHANNELS: SkyChannel[] = ["sun", "moon", "ambient"];
+const CHANNELS: SkyChannel[] = ["sun", "moon", "ambient", "rim"];
 
 function ColorDot({ color, size = 10 }: { color: string; size?: number }) {
   return (

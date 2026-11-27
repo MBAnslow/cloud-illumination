@@ -42,7 +42,7 @@ export function PresetsPanel() {
         <button
           type="button"
           style={btnStyle}
-          title="Save to the last chosen file (or pick one)"
+          title="Save cloud-led-config.yaml in this repo"
           onClick={() => {
             void saveToFile().catch((err) =>
               console.warn("[presets] save-to-file failed", err),

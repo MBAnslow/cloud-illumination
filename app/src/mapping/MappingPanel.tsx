@@ -1160,12 +1160,12 @@ function ConfigButtons({ onLoaded }: { onLoaded: () => void }) {
     <div style={{ display: "grid", gap: 6 }}>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <Button
-          disabled={busy || !file}
+          disabled={busy}
           onClick={() =>
             wrap(async () => {
               await saveToFile();
-              setFile(await boundFileName());
-              setStatus(`Saved to ${await boundFileName()}`);
+              setFile("cloud-led-config.yaml");
+              setStatus("Saved to cloud-led-config.yaml");
             })
           }
         >

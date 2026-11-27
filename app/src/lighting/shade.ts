@@ -63,11 +63,38 @@ export interface ShadeLightHemisphere {
   intensity: number;
 }
 
+/** Backlight on the cloud outline when the sun or moon is behind it. */
+export interface ShadeLightRim {
+  type: "rim";
+  /** Unit direction from the LED toward the sun or moon. */
+  direction: Vec3;
+  color: Vec3;
+  intensity: number;
+  width: number;
+}
+
 export type ShadeLight =
   | ShadeLightAmbient
   | ShadeLightDirectional
   | ShadeLightPoint
-  | ShadeLightHemisphere;
+  | ShadeLightHemisphere
+  | ShadeLightRim;
+
+/**
+ * Grazing band around the cloud outline, including the crown.
+ * `edge` is 0 at the centre as seen from the light and 1 on the silhouette.
+ */
+export function rimSilhouette(edge: number, width: number, ndl: number): number {
+  const w = width < 0 ? 0 : width > 1 ? 1 : width;
+  const band = 0.1 + w * 0.45;
+  const start = 1 - band;
+  const t = edge <= start ? 0 : edge >= 1 ? 1 : (edge - start) / Math.max(1e-4, band);
+  const silhouette = t * t * (3 - 2 * t);
+  const facing = ndl <= 0.25 ? 1 : ndl >= 0.9 ? 0 : (0.9 - ndl) / 0.65;
+  const keep = facing * facing * (3 - 2 * facing);
+  const v = silhouette * keep;
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
 
 /**
  * Cosine exponent at `spread = 0` — the tightest the spot beam can get.
@@ -272,6 +299,62 @@ export function shadeLeds(
   }
   const heightRange = Math.max(1e-6, maxY - minY);
 
+  const rimCount = lights.filter((L) => L.type === "rim").length;
+  const rimAdd = rimCount > 0 ? new Float32Array(n * 3) : null;
+  if (rimAdd && n > 0) {
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    for (let i = 0; i < n; i++) {
+      cx += positions[i * 3];
+      cy += positions[i * 3 + 1];
+      cz += positions[i * 3 + 2];
+    }
+    cx /= n;
+    cy /= n;
+    cz /= n;
+    for (const L of lights) {
+      if (L.type !== "rim") continue;
+      const [lx, ly, lz] = L.direction;
+      const ax = Math.abs(ly) > 0.85 ? 1 : 0;
+      const ay = Math.abs(ly) > 0.85 ? 0 : 1;
+      let tx = ay * lz;
+      let ty = -ax * lz;
+      let tz = ax * ly - ay * lx;
+      const tl = Math.hypot(tx, ty, tz) || 1;
+      tx /= tl;
+      ty /= tl;
+      tz /= tl;
+      const bx = ly * tz - lz * ty;
+      const by = lz * tx - lx * tz;
+      const bz = lx * ty - ly * tx;
+      let maxU = 1e-4;
+      let maxV = 1e-4;
+      for (let i = 0; i < n; i++) {
+        const dx = positions[i * 3] - cx;
+        const dy = positions[i * 3 + 1] - cy;
+        const dz = positions[i * 3 + 2] - cz;
+        maxU = Math.max(maxU, Math.abs(dx * tx + dy * ty + dz * tz));
+        maxV = Math.max(maxV, Math.abs(dx * bx + dy * by + dz * bz));
+      }
+      for (let i = 0; i < n; i++) {
+        const i3 = i * 3;
+        const dx = positions[i3] - cx;
+        const dy = positions[i3 + 1] - cy;
+        const dz = positions[i3 + 2] - cz;
+        const edge = Math.min(
+          1,
+          Math.hypot((dx * tx + dy * ty + dz * tz) / maxU, (dx * bx + dy * by + dz * bz) / maxV),
+        );
+        const ndl = normals[i3] * lx + normals[i3 + 1] * ly + normals[i3 + 2] * lz;
+        const k = L.intensity * rimSilhouette(edge, L.width, ndl);
+        rimAdd[i3] += L.color[0] * k;
+        rimAdd[i3 + 1] += L.color[1] * k;
+        rimAdd[i3 + 2] += L.color[2] * k;
+      }
+    }
+  }
+
   for (let i = 0; i < n; i++) {
     const i3 = i * 3;
     const px = positions[i3];
@@ -314,6 +397,7 @@ export function shadeLeds(
 
     for (let li = 0; li < lights.length; li++) {
       const L = lights[li];
+      if (L.type === "rim") continue;
       if (L.type === "ambient") {
         fillR += L.color[0] * L.intensity;
         fillG += L.color[1] * L.intensity;
@@ -436,6 +520,11 @@ export function shadeLeds(
     r += fillR * fillAmount;
     g += fillG * fillAmount;
     b += fillB * fillAmount;
+    if (rimAdd) {
+      r += rimAdd[i3];
+      g += rimAdd[i3 + 1];
+      b += rimAdd[i3 + 2];
+    }
 
     const [cr, cg, cb] = toneMapPreserveHue(r, g, b);
 
