@@ -7,7 +7,6 @@ import { DayCyclePanel } from "./components/DayCyclePanel";
 import { LedViewModePanel } from "./components/LedViewModePanel";
 import { LightningPanel } from "./components/LightningPanel";
 import { ControllerMicPanel } from "./components/ControllerMicPanel";
-import { ControllerMicRuntime } from "./wled/ControllerMicRuntime";
 import { isNativeApp, WLED_AP_HOST } from "./wled/nativeStream";
 import { TimeOfDayPanel } from "./components/TimeOfDayPanel";
 import { CloudPanel } from "./components/CloudPanel";
@@ -56,7 +55,6 @@ function DesktopApp() {
       <LedViewModePanel />
       <LightningPanel visible={ui.showLightning} />
       <ControllerMicPanel visible={ui.showControllerMic && !isNativeApp()} />
-      <ControllerMicRuntime />
       <TimeOfDayPanel visible={ui.showTimeOfDay} />
       <CloudPanel visible={ui.showCloud} />
       <Histogram />

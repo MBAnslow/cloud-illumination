@@ -13,15 +13,25 @@ public class LedUdpPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "send", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "close", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "setKeepAwake", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "setKeepAwake", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "prepareThunder", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "playThunder", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setThunderBed", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "listenAudio", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopAudio", returnType: CAPPluginReturnPromise)
     ]
 
     private let queue = DispatchQueue(label: "cloud-illumination.led-udp")
+    private let micQueue = DispatchQueue(label: "cloud-illumination.led-mic")
     private var connection: NWConnection?
     private var targetHost: String?
     private var targetPort: UInt16 = 0
     private var ready = false
     private var lastSendErrorAt = Date.distantPast
+    private var micGroup: NWConnectionGroup?
+    private var micPort: UInt16 = 0
+    private var lastAudioAt = Date.distantPast
+    private var lastAudioPeak = false
 
     @objc func open(_ call: CAPPluginCall) {
         guard let host = call.getString("host"), !host.isEmpty else {
@@ -110,6 +120,167 @@ public class LedUdpPlugin: CAPPlugin, CAPBridgedPlugin {
             UIApplication.shared.isIdleTimerDisabled = enabled
             call.resolve()
         }
+    }
+
+    /// Starts the thunder engine and decodes the given clips ahead of time.
+    @objc func prepareThunder(_ call: CAPPluginCall) {
+        let paths = (call.getArray("paths") as? [String]) ?? []
+        ThunderEngine.shared.prepare(paths: paths) { error in
+            if let error = error { call.reject(error) } else { call.resolve() }
+        }
+    }
+
+    @objc func playThunder(_ call: CAPPluginCall) {
+        guard let path = call.getString("path"), !path.isEmpty else {
+            call.reject("path is required")
+            return
+        }
+        ThunderEngine.shared.play(
+            path: path,
+            gain: call.getFloat("gain") ?? 0.5,
+            pan: call.getFloat("pan") ?? 0,
+            rate: call.getFloat("rate") ?? 1,
+            lowpassHz: call.getFloat("lowpassHz") ?? 18_000
+        ) { error in
+            if let error = error { call.reject(error) } else { call.resolve() }
+        }
+    }
+
+    /// Loops the storm rumble; no path (or zero gain) fades it out.
+    @objc func setThunderBed(_ call: CAPPluginCall) {
+        ThunderEngine.shared.setBed(path: call.getString("path"), gain: call.getFloat("gain") ?? 0)
+        call.resolve()
+    }
+
+    /// Joins the WLED AudioReactive multicast group on Wi-Fi and forwards
+    /// microphone summaries. A rising beat is sent at once; other packets
+    /// are limited to about 20 per second.
+    @objc func listenAudio(_ call: CAPPluginCall) {
+        let rawPort = UInt16(clamping: call.getInt("port") ?? 11988)
+        guard let port = NWEndpoint.Port(rawValue: rawPort),
+              let group = try? NWMulticastGroup(for: [
+                .hostPort(host: NWEndpoint.Host("239.0.0.1"), port: port)
+              ]) else {
+            call.reject("invalid microphone port")
+            return
+        }
+        micQueue.async {
+            if self.micGroup != nil, self.micPort == rawPort {
+                call.resolve()
+                return
+            }
+            self.micGroup?.cancel()
+            self.lastAudioPeak = false
+            let params = NWParameters.udp
+            params.allowLocalEndpointReuse = true
+            // The controller's access point has no internet, so the group has
+            // to stay on Wi-Fi rather than follow the default route.
+            params.requiredInterfaceType = .wifi
+            let next = NWConnectionGroup(with: group, using: params)
+            next.setReceiveHandler(maximumMessageSize: 256, rejectOversizedMessages: true) {
+                [weak self] _, content, _ in
+                guard let self = self, let content = content else { return }
+                self.forwardAudio(content)
+            }
+            next.stateUpdateHandler = { [weak self, weak next] state in
+                guard let self = self, let next = next, next === self.micGroup else { return }
+                self.handleMic(state)
+            }
+            self.micGroup = next
+            self.micPort = rawPort
+            next.start(queue: self.micQueue)
+            call.resolve()
+        }
+    }
+
+    @objc func stopAudio(_ call: CAPPluginCall) {
+        micQueue.async {
+            self.micGroup?.cancel()
+            self.micGroup = nil
+            self.micPort = 0
+            call.resolve()
+        }
+    }
+
+    private func handleMic(_ state: NWConnectionGroup.State) {
+        switch state {
+        case .ready:
+            notifyListeners("audio", data: ["kind": "status", "listening": true])
+        case .waiting(let error):
+            notifyListeners("audio", data: [
+                "kind": "status",
+                "listening": false,
+                "error": "Waiting for the controller's Wi-Fi. \(error.localizedDescription)"
+            ])
+        case .failed(let error):
+            micGroup = nil
+            notifyListeners("audio", data: [
+                "kind": "status",
+                "listening": false,
+                "error": micFailureText(error)
+            ])
+        default:
+            break
+        }
+    }
+
+    private func micFailureText(_ error: NWError) -> String {
+        let text = "\(error) \(error.localizedDescription)".lowercased()
+        if text.contains("entitlement") || text.contains("permission") {
+            return "iOS blocked the controller microphone. Its packets are multicast, which a free Apple ID cannot receive."
+        }
+        return error.localizedDescription
+    }
+
+    /// About 20 summaries a second, with a new beat forwarded immediately.
+    private func forwardAudio(_ data: Data) {
+        guard let sample = parseAudio(data) else { return }
+        let peak = sample.peak
+        let rising = peak && !lastAudioPeak
+        let now = Date()
+        if !rising, now.timeIntervalSince(lastAudioAt) < 0.05 { return }
+        lastAudioAt = now
+        lastAudioPeak = peak
+        notifyListeners("audio", data: [
+            "kind": "sample",
+            "sampleRaw": sample.raw,
+            "sampleSmth": sample.smooth,
+            "samplePeak": peak,
+            "fft": sample.fft,
+            "majorPeakHz": sample.hz
+        ])
+    }
+
+    private func parseAudio(_ data: Data) -> (raw: Double, smooth: Double, peak: Bool, fft: [Int], hz: Double)? {
+        guard data.count >= 6, data[5] == 0 else { return nil }
+        let tag = String(data: data.prefix(5), encoding: .ascii)
+        if tag == "00002", data.count >= 44 {
+            var fft: [Int] = []
+            fft.reserveCapacity(16)
+            for i in 0..<16 { fft.append(Int(data[18 + i])) }
+            return (floatLE(data, 8), floatLE(data, 12), data[16] > 0, fft, floatLE(data, 40))
+        }
+        if tag == "00001", data.count >= 88 {
+            var fft: [Int] = []
+            fft.reserveCapacity(16)
+            for i in 0..<16 { fft.append(Int(data[53 + i])) }
+            return (Double(intLE(data, 44)), Double(intLE(data, 40)), data[52] > 0, fft, doubleLE(data, 80))
+        }
+        return nil
+    }
+
+    private func intLE(_ data: Data, _ offset: Int) -> Int32 {
+        data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: Int32.self) }
+    }
+
+    private func floatLE(_ data: Data, _ offset: Int) -> Double {
+        let value = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: Float.self) }
+        return value.isFinite ? Double(value) : 0
+    }
+
+    private func doubleLE(_ data: Data, _ offset: Int) -> Double {
+        let value = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: Double.self) }
+        return value.isFinite ? value : 0
     }
 
     /// One report a second at most; a refused port fails every datagram.

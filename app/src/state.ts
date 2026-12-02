@@ -273,6 +273,8 @@ export interface LightningParams {
    * simultaneously. Clamped to [0, 2000] on load.
    */
   thunderDelayMs: number;
+  /** Phone and desktop speakers. Off keeps the flashes silent. */
+  soundEnabled: boolean;
   /**
    * Stereo pan for bolt and background audio (−1 left … +1 right).
    * Also keyframed across the active window.
@@ -823,9 +825,11 @@ export interface UiParams {
   showCloud: boolean;
   showStream: boolean;
   showControllerMic: boolean;
-  /** Phone layout: draw the 3D preview. Off saves battery; LEDs still stream. */
-  mobilePreview: boolean;
+  /** Phone layout preview. "leds" and "off" skip 3D drawing; LEDs still stream. */
+  mobilePreview: MobilePreviewMode;
 }
+
+export type MobilePreviewMode = "3d" | "leds" | "off";
 
 /** Built-in microphone on the GLEDOPTO controller, via WLED sound sync. */
 export interface ControllerMicParams {
@@ -1222,6 +1226,7 @@ const DEFAULTS = {
     backgroundGain: 0.35,
     boltPitchJitterCents: 200,
     thunderDelayMs: 800,
+    soundEnabled: true,
     pan: 0,
     simFps: 60,
   } as LightningParams,
@@ -1296,7 +1301,7 @@ const DEFAULTS = {
     showCloud: false,
     showStream: false,
     showControllerMic: false,
-    mobilePreview: true,
+    mobilePreview: "3d",
   } as UiParams,
   controllerMic: {
     armed: false,
@@ -2095,6 +2100,7 @@ function resolveLightning(input: unknown): LightningParams {
       if (typeof v !== "number" || !Number.isFinite(v)) return d.thunderDelayMs;
       return Math.max(0, Math.min(2000, v));
     })(),
+    soundEnabled: saved.soundEnabled !== false,
     pan: (() => {
       const v = (saved as Record<string, unknown>).pan;
       if (typeof v !== "number" || !Number.isFinite(v)) return d.pan;
@@ -2375,6 +2381,15 @@ function resolveMapping(input: unknown): MappingParams {
   };
 }
 
+function resolveUi(saved: Partial<UiParams> | undefined): UiParams {
+  const ui = { ...DEFAULTS.ui, ...(saved ?? {}) };
+  // Older saves stored the phone preview as a boolean.
+  const mode: unknown = saved?.mobilePreview;
+  ui.mobilePreview =
+    mode === false || mode === "off" ? "off" : mode === "leds" ? "leds" : "3d";
+  return ui;
+}
+
 function resolveControllerMic(input: unknown): ControllerMicParams {
   const d = DEFAULTS.controllerMic;
   const saved = (input ?? {}) as Partial<ControllerMicParams>;
@@ -2436,7 +2451,7 @@ function initialState() {
     ledLocator: { ...DEFAULTS.ledLocator, ...saved.ledLocator },
     mapping: resolveMapping(saved.mapping),
     mesh: { ...DEFAULTS.mesh, ...(saved.mesh ?? {}) },
-    ui: { ...DEFAULTS.ui, ...(saved.ui ?? {}) },
+    ui: resolveUi(saved.ui),
     controllerMic: resolveControllerMic(saved.controllerMic),
   };
 }
@@ -2694,7 +2709,7 @@ export function applySnapshot(snap: Snapshot): Snapshot {
   s.setMapping(resolveMapping(snap.mapping));
   s.setMesh({ ...DEFAULTS.mesh, ...(snap.mesh ?? {}) });
   s.setCloudTop({ ...DEFAULTS.cloudTop, ...(snap.cloudTop ?? {}) });
-  s.setUi({ ...DEFAULTS.ui, ...(snap.ui ?? {}) });
+  s.setUi(resolveUi(snap.ui));
   s.setControllerMic(resolveControllerMic(snap.controllerMic));
   return snap;
 }

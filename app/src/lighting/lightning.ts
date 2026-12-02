@@ -40,10 +40,14 @@ export interface BoltBranch {
 /** In-cloud flash vs cloud-to-ground power strike. */
 export type BoltKind = "cloud" | "strike";
 
+/** What asked for the flash: the storm timer, a button, or the controller mic. */
+export type BoltSource = "auto" | "manual" | "mic";
+
 export interface BoltStrike {
   bornMs: number;
   durationMs: number;
   kind: BoltKind;
+  source: BoltSource;
   /** Flat [x0,y0,z0, x1,y1,z1, ...] world-space bolt polyline. */
   path: Float32Array;
   /** Weaker side branches spawned from interior main-path vertices. */
@@ -887,15 +891,25 @@ export class LightningController {
   private manualCloud = 0;
   private manualStrike = 0;
   private manualSprite = 0;
+  private micCloud = 0;
 
-  requestManualTrigger(kind: "cloud" | "strike" | "sprite"): void {
-    if (kind === "cloud") this.manualCloud += 1;
+  requestManualTrigger(
+    kind: "cloud" | "strike" | "sprite",
+    source: "manual" | "mic" = "manual",
+  ): void {
+    if (kind === "cloud" && source === "mic") this.micCloud = Math.min(2, this.micCloud + 1);
+    else if (kind === "cloud") this.manualCloud += 1;
     else if (kind === "strike") this.manualStrike += 1;
     else this.manualSprite += 1;
   }
 
   hasManualTriggers(): boolean {
-    return this.manualCloud > 0 || this.manualStrike > 0 || this.manualSprite > 0;
+    return (
+      this.manualCloud > 0 ||
+      this.manualStrike > 0 ||
+      this.manualSprite > 0 ||
+      this.micCloud > 0
+    );
   }
 
   getStrikes(): BoltStrike[] {
@@ -952,9 +966,11 @@ export class LightningController {
     const manualCloud = this.manualCloud;
     const manualStrike = this.manualStrike;
     const manualSprite = this.manualSprite;
+    const micCloud = this.micCloud;
     this.manualCloud = 0;
     this.manualStrike = 0;
     this.manualSprite = 0;
+    this.micCloud = 0;
     const automaticEnabled = params.enabled;
 
     if (!automaticEnabled) {
@@ -995,32 +1011,27 @@ export class LightningController {
     this.sprites = [];
 
     const segs = Math.max(2, Math.floor(params.boltSegments));
-    for (let i = 0; i < cloud.n + manualCloud; i++) {
-      this.pushStrike(
-        nowMs,
-        params,
-        live,
-        ellipsoid,
-        transform,
-        segs,
-        "cloud",
-        keyframeU,
-        sampleSurfacePoint,
-      );
-    }
-    for (let i = 0; i < ground.n + manualStrike; i++) {
-      this.pushStrike(
-        nowMs,
-        params,
-        live,
-        ellipsoid,
-        transform,
-        segs,
-        "strike",
-        keyframeU,
-        sampleSurfacePoint,
-      );
-    }
+    const spawn = (kind: BoltKind, source: BoltSource, count: number) => {
+      for (let i = 0; i < count; i++) {
+        this.pushStrike(
+          nowMs,
+          params,
+          live,
+          ellipsoid,
+          transform,
+          segs,
+          kind,
+          source,
+          keyframeU,
+          sampleSurfacePoint,
+        );
+      }
+    };
+    spawn("cloud", "auto", cloud.n);
+    spawn("cloud", "manual", manualCloud);
+    spawn("cloud", "mic", micCloud);
+    spawn("strike", "auto", ground.n);
+    spawn("strike", "manual", manualStrike);
   }
 
   private pushSprite(
@@ -1067,6 +1078,7 @@ export class LightningController {
     transform: CloudTransform,
     segs: number,
     kind: BoltKind,
+    source: BoltSource,
     keyframeU: number,
     sampleSurfacePoint?: () => [number, number, number] | null,
   ): void {
@@ -1140,6 +1152,7 @@ export class LightningController {
       bornMs: nowMs,
       durationMs: duration,
       kind,
+      source,
       path,
       branches,
       coreColor: linearBolt(params.boltColor || "#ffffff"),

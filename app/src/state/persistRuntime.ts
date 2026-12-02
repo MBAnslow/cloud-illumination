@@ -32,7 +32,9 @@ export function startPersistence(): void {
       state.sky.ambientStops !== previous.sky.ambientStops ||
       state.ambient !== previous.ambient ||
       state.strand.colorProfile !== previous.strand.colorProfile;
-    if (colorAuthoringChanged) {
+    // On the phone, dragging a colour stop would serialise the whole session
+    // on every touch move; the debounce below and the hide flush cover it.
+    if (colorAuthoringChanged && !native) {
       saveSnapshot(currentSnapshot());
     }
     if (timer) clearTimeout(timer);

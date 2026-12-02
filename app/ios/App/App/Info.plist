@@ -25,7 +25,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Cloud Illumination sends light frames to the cloud's LED controller on this Wi-Fi network.</string>
+	<string>Cloud Illumination sends light frames to the LED controller and reads its microphone on this Wi-Fi network.</string>
 	<key>UIRequiresPersistentWiFi</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

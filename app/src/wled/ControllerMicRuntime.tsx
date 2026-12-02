@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { useSimStore } from "../state";
 import { sharedLightningController } from "../lighting/lightning";
-import { isNativeApp } from "./nativeStream";
 import {
   configureControllerMic,
   onControllerMicEvent,
@@ -9,14 +8,14 @@ import {
   startControllerMicClient,
 } from "./controllerMicClient";
 
-/** Keeps the controller-mic gate in step with the store and flashes lightning. */
-export function ControllerMicRuntime() {
-  if (isNativeApp()) return null;
-  return <DesktopControllerMic />;
-}
+const MIC_FLASH_GAP_MS = 600;
 
-/** The controller mic arrives through the desktop relay only. */
-function DesktopControllerMic(): null {
+/**
+ * Keeps the controller-mic gate in step with the store and flashes lightning.
+ * On the phone the samples come from the controller's own Wi-Fi; on the
+ * desktop they come through the relay.
+ */
+export function ControllerMicRuntime(): null {
   const mic = useSimStore((s) => s.controllerMic);
   useEffect(() => {
     startControllerMicClient();
@@ -28,12 +27,18 @@ function DesktopControllerMic(): null {
     setControllerMicPort(mic.port);
   }, [mic.port]);
   useEffect(() => {
+    let lastFlashAt = -Infinity;
     return onControllerMicEvent((event) => {
       const current = useSimStore.getState().controllerMic;
       const flash =
         (event.type === "start" && current.flashOnSound) ||
         (event.type === "beat" && current.flashOnBeat);
-      if (flash) sharedLightningController.requestManualTrigger("cloud");
+      if (!flash) return;
+      // Beats can arrive eight times a second; a storm should not.
+      const now = performance.now();
+      if (now - lastFlashAt < MIC_FLASH_GAP_MS) return;
+      lastFlashAt = now;
+      sharedLightningController.requestManualTrigger("cloud", "mic");
     });
   }, []);
   return null;

@@ -6,12 +6,14 @@
  * requestAnimationFrame loop runs here.
  */
 
+import { LedUdp, type LedUdpAudioEvent } from "capacitor-led-udp";
 import {
   createLevelGateState,
   detectBeat,
   stepLevelGate,
   type LevelGateState,
 } from "./levelGate";
+import { isNativeApp } from "./nativeStream";
 
 export type ControllerMicEventType = "start" | "stop" | "beat";
 
@@ -86,13 +88,15 @@ let majorPeakHz = 0;
 let lastBeatAt = -1_000_000;
 let recentEvents: ControllerMicEvent[] = [];
 let pendingPort: number | null = null;
+let linkOpen = false;
+const native = isNativeApp();
 const listeners = new Set<() => void>();
 const eventListeners = new Set<(event: ControllerMicEvent) => void>();
 
 function publish(): void {
   const now = performance.now();
   monitor = {
-    connected: ws?.readyState === WebSocket.OPEN,
+    connected: native ? linkOpen : ws?.readyState === WebSocket.OPEN,
     listening: monitor.listening,
     relayError: monitor.relayError,
     ageMs: lastPacketAt > 0 ? now - lastPacketAt : Number.POSITIVE_INFINITY,
@@ -147,7 +151,21 @@ function sendPort(port: number): void {
 
 export function setControllerMicPort(port: number): void {
   if (!Number.isFinite(port)) return;
-  sendPort(Math.round(port));
+  const next = Math.round(port);
+  if (native) {
+    pendingPort = next;
+    if (wantOpen) {
+      void LedUdp.listenAudio({ port: next }).catch((err: unknown) => {
+        monitor = {
+          ...monitor,
+          relayError: err instanceof Error ? err.message : String(err),
+        };
+        publish();
+      });
+    }
+    return;
+  }
+  sendPort(next);
 }
 
 function scheduleStaleCheck(): void {
@@ -200,6 +218,38 @@ function onFrame(data: {
   publish();
 }
 
+function onNativeAudio(event: LedUdpAudioEvent): void {
+  if (event.kind === "status") {
+    linkOpen = Boolean(event.listening);
+    monitor = {
+      ...monitor,
+      listening: linkOpen,
+      relayError: event.error ? String(event.error) : null,
+      connected: linkOpen,
+    };
+    publish();
+    return;
+  }
+  linkOpen = true;
+  onFrame(event);
+}
+
+let nativeHooked = false;
+function startNativeMic(): void {
+  if (!nativeHooked) {
+    nativeHooked = true;
+    void LedUdp.addListener("audio", onNativeAudio);
+  }
+  void LedUdp.listenAudio({ port: pendingPort ?? 11988 }).catch((err: unknown) => {
+    monitor = {
+      ...monitor,
+      listening: false,
+      relayError: err instanceof Error ? err.message : String(err),
+    };
+    publish();
+  });
+}
+
 function openSocket(url: string): void {
   if (!wantOpen) return;
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -208,11 +258,13 @@ function openSocket(url: string): void {
   const socket = new WebSocket(url);
   ws = socket;
   socket.onopen = () => {
+    linkOpen = true;
     if (pendingPort != null) sendPort(pendingPort);
     publish();
   };
   socket.onclose = () => {
     ws = null;
+    linkOpen = false;
     publish();
     if (wantOpen) reconnectTimer = setTimeout(() => openSocket(url), 1000);
   };
@@ -244,6 +296,11 @@ function openSocket(url: string): void {
 let started = false;
 export function startControllerMicClient(url = "ws://localhost:7890"): void {
   wantOpen = true;
+  if (native) {
+    startNativeMic();
+    started = true;
+    return;
+  }
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;

@@ -5765,7 +5765,7 @@ ui:
   showCloud: true
   showStream: true
   showControllerMic: true
-  mobilePreview: true
+  mobilePreview: 3d
 controllerMic:
   armed: true
   port: 11988
