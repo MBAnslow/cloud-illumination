@@ -19,6 +19,7 @@ import {
   sampleSurfacePolyline,
 } from "./lightningSurface";
 import { srgbChannelToLinear } from "./ledColor";
+import { afterflashAt, sampleAfterflash, type Afterflash } from "./afterflash";
 import {
   ensureSpriteImage,
   getCachedSpriteImage,
@@ -77,13 +78,8 @@ export interface BoltStrike {
   afterglowMs: number;
   /** Time for the leader tip to cross the whole main path. */
   travelMs: number;
-  /** Return stroke + re-strikes, timed from birth. */
-  pulses: StrokePulse[];
-}
-
-export interface StrokePulse {
-  atMs: number;
-  amp: number;
+  /** Return strokes, flickers and glow after the leader, timed from birth. */
+  afterflash: Afterflash;
 }
 
 /** Orthographic projection axis through the cloud AABB (sign = view direction). */
@@ -245,7 +241,7 @@ function sampleColorRamp(
  */
 export const LIGHTNING_REFERENCE_RADIUS = 1;
 
-/** Cuboid in the scaled layout space bolts are sampled in. */
+/** Bounds of the bolt capsule in the scaled layout space. */
 export function lightningVolumeBox(
   volume: LightningVolume,
   meshScale: number,
@@ -327,50 +323,10 @@ export function boltTravelHead(age: number, travelMs: number): number {
   return Math.min(1, age / Math.max(1, travelMs));
 }
 
-const STROKE_ATTACK_MS = 4;
-const RESIDUAL_LEVEL = 0.1;
-const RESTRIKE_GAP_MS: [number, number] = [55, 140];
 const LEADER_HOLD_LEVEL = 0.6;
 
-export function sampleStrokePulses(travelMs: number, maxRestrikes: number): StrokePulse[] {
-  const pulses: StrokePulse[] = [{ atMs: travelMs, amp: 1 }];
-  const max = Math.max(0, Math.floor(maxRestrikes));
-  const count = Math.floor(rand() * (max + 1));
-  let at = travelMs;
-  let amp = 1;
-  for (let i = 0; i < count; i++) {
-    at += RESTRIKE_GAP_MS[0] + rand() * (RESTRIKE_GAP_MS[1] - RESTRIKE_GAP_MS[0]);
-    amp *= 0.55 + rand() * 0.35;
-    pulses.push({ atMs: at, amp });
-  }
-  return pulses;
-}
-
-export function strokeLevel(
-  age: number,
-  pulses: StrokePulse[],
-  tauMs: number,
-  durationMs: number,
-): number {
-  if (pulses.length === 0 || age < pulses[0]!.atMs || age > durationMs) return 0;
-  const tau = Math.max(10, tauMs);
-  let v = 0;
-  for (const p of pulses) {
-    const t = age - p.atMs;
-    if (t < 0) continue;
-    v +=
-      p.amp *
-      (t < STROKE_ATTACK_MS ? t / STROKE_ATTACK_MS : Math.exp(-(t - STROKE_ATTACK_MS) / tau));
-  }
-  const first = pulses[0]!.atMs;
-  const remain = Math.max(1, durationMs - first);
-  const fade = 1 - (age - first) / remain;
-  return v + RESIDUAL_LEVEL * fade * fade;
-}
-
-export function strikeDurationMs(travelMs: number, pulses: StrokePulse[], tauMs: number): number {
-  const last = pulses.length > 0 ? pulses[pulses.length - 1]!.atMs : travelMs;
-  return Math.max(30, travelMs * 4, last + Math.max(10, tauMs) * 5);
+export function strikeDurationMs(travelMs: number, afterflash: Afterflash): number {
+  return Math.max(30, travelMs * 4, afterflash.endMs);
 }
 
 function linearBolt(hex: string): [number, number, number] {
@@ -647,7 +603,11 @@ interface PathLight {
   strength: number;
   leaderTauMs: number;
   holdUntilMs: number;
-  stroke: number;
+  afterflash: Afterflash;
+  /** Where this path sits along the main channel: start and end fractions. */
+  alongFrom: number;
+  alongTo: number;
+  isFork: boolean;
   invCutoff: number;
   cutoffSq: number;
   curve: number;
@@ -664,7 +624,7 @@ function accumulatePathContribution(
   core: [number, number, number],
   flash: [number, number, number],
 ): void {
-  const { path, ageOffsetMs, segTravel, strength, stroke } = light;
+  const { path, ageOffsetMs, segTravel, strength } = light;
   const localAge0 = age - ageOffsetMs;
   if (localAge0 < 0 || strength <= 0) return;
   const totalSegs = path.length / 3 - 1;
@@ -676,6 +636,7 @@ function accumulatePathContribution(
   const attackMs = 16;
   const tau = Math.max(20, light.leaderTauMs);
   let anyLit = false;
+  let strokeSum = 0;
   for (let seg = 0; seg < litSegs; seg++) {
     const localAge = age - (ageOffsetMs + seg * segTravel);
     if (localAge < 0) continue;
@@ -684,13 +645,17 @@ function accumulatePathContribution(
       const hold = age < light.holdUntilMs ? 1 : Math.exp(-(age - light.holdUntilMs) / tau);
       leader = Math.max(leader, LEADER_HOLD_LEVEL * hold);
     }
+    const along =
+      light.alongFrom + (light.alongTo - light.alongFrom) * ((seg + 0.5) / totalSegs);
+    const stroke = afterflashAt(light.afterflash, age, along, light.isFork);
+    strokeSum += stroke;
     segFlash[seg] = stroke;
     segLeader[seg] = Math.max(0, leader - stroke);
     if (leader + segFlash[seg] > 1e-3) anyLit = true;
   }
   if (!anyLit) return;
   const { invCutoff, cutoffSq, curve, invReach } = light;
-  const glowLevel = light.flashGlow * stroke;
+  const glowLevel = light.flashGlow * (strokeSum / litSegs);
   const glowCutoff = 6 / invReach;
   const glowCutoffSq = glowLevel > 1e-4 ? glowCutoff * glowCutoff : 0;
   const cr = core[0] * strength;
@@ -1123,8 +1088,13 @@ export class LightningController {
     const travelMs = Math.max(30, (pathLen / speed) * 1000);
     const afterglowMs = Math.max(20, Math.min(250, sampleRange(params.afterglowRange)));
     const flashDelayMs = Math.max(0, Math.min(1500, params.flashDelayMs ?? 0));
-    const pulses = sampleStrokePulses(travelMs + flashDelayMs, params.restrikes ?? 2);
-    const duration = strikeDurationMs(travelMs, pulses, afterglowMs);
+    const afterflash = sampleAfterflash(
+      kind === "strike",
+      travelMs + flashDelayMs,
+      params.restrikes ?? 2,
+      afterglowMs,
+    );
+    const duration = strikeDurationMs(travelMs, afterflash);
     const branchProb = Math.max(0, Math.min(1, live.subFlashes));
     // Ground strikes branch a bit less often — force is in the trunk + flood.
     const branches = sampleSurfaceBranches(
@@ -1159,7 +1129,7 @@ export class LightningController {
       flashColor: linearBolt(params.secondaryColor || "#f2f9be"),
       afterglowMs,
       travelMs,
-      pulses,
+      afterflash,
       intensity01,
       intensityRange,
       intensity,
@@ -1200,15 +1170,18 @@ export class LightningController {
         const cutoff = 5.5 * falloff;
         const reach = Math.max(0.005, Math.min(0.1, params.flashReach ?? 0.08));
         const segTravel = s.travelMs / totalSegs;
-        const stroke = strokeLevel(age, s.pulses, s.afterglowMs, s.durationMs);
+        const firstStroke = s.afterflash.pulses[0]?.atMs ?? 0;
         const mainLight: PathLight = {
           path,
           ageOffsetMs: 0,
           segTravel,
           strength: s.kind === "strike" ? 1.35 : 1,
           leaderTauMs: s.afterglowMs,
-          holdUntilMs: (s.pulses[0]?.atMs ?? 0) > s.travelMs ? s.pulses[0]!.atMs : 0,
-          stroke,
+          holdUntilMs: firstStroke > s.travelMs ? firstStroke : 0,
+          afterflash: s.afterflash,
+          alongFrom: 0,
+          alongTo: 1,
+          isFork: false,
           invCutoff: 1 / cutoff,
           cutoffSq: cutoff * cutoff,
           curve: Math.max(0.25, Math.min(8, params.falloffCurve ?? 5.5)),
@@ -1231,11 +1204,15 @@ export class LightningController {
           const forkDelay = branch.forkVertex * segTravel;
           if (age < forkDelay) continue;
           if (branch.path.length / 3 - 1 <= 0) continue;
+          const forkAt = branch.forkVertex / totalSegs;
           accumulatePathContribution(positions, n, out, age, {
             ...mainLight,
             path: branch.path,
             ageOffsetMs: forkDelay,
             strength: branch.strength,
+            alongFrom: forkAt,
+            alongTo: forkAt,
+            isFork: true,
           }, core, flash);
         }
       }
@@ -1296,11 +1273,12 @@ export class LightningController {
   ): number {
     const age = nowMs - strike.bornMs;
     if (age < 0 || age > strike.durationMs || strike.durationMs <= 0) return 0;
-    const u = age / strike.durationMs;
-    const peak =
-      mapIntensity01(strike.intensityRange, strike.intensity01) *
-      flashBrightness(u);
-    return Math.max(0, peak);
+    const first = strike.afterflash.pulses[0]?.atMs ?? strike.travelMs;
+    const level =
+      age < first
+        ? LEADER_HOLD_LEVEL
+        : Math.min(1.2, afterflashAt(strike.afterflash, age, 0.5, false));
+    return Math.max(0, mapIntensity01(strike.intensityRange, strike.intensity01) * level);
   }
 
   /**

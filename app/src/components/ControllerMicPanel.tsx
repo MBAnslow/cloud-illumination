@@ -72,6 +72,19 @@ export function ControllerMicPanel({ visible = true }: { visible?: boolean }) {
           />
         </label>
       </div>
+      <label style={checkStyle}>
+        <input
+          type="checkbox"
+          checked={mic.flashOnClap}
+          onChange={(e) => setMic({ flashOnClap: e.target.checked })}
+        />
+        Claps flash lightning
+      </label>
+      <Slider label="Clap loudness" min={5} max={255} step={1} value={mic.clapLevel} onChange={(clapLevel) => setMic({ clapLevel })} />
+      <div style={hintStyle}>
+        A clap is a sharp sound that dies away at once. Talking and music stay
+        loud for longer and do not count.
+      </div>
       <Slider label="Threshold" min={1} max={255} step={1} value={mic.threshold} onChange={(threshold) => setMic({ threshold })} />
       <Slider label="Close margin" min={0} max={80} step={1} value={mic.hysteresis} onChange={(hysteresis) => setMic({ hysteresis })} />
       <Slider label="Start after" min={0} max={400} step={10} value={mic.openHoldMs} suffix=" ms" onChange={(openHoldMs) => setMic({ openHoldMs })} />
@@ -157,13 +170,13 @@ function Log({ events, armed }: { events: ControllerMicEvent[]; armed: boolean }
     <div style={{ marginTop: 8 }}>
       <div style={{ fontSize: 11 }}>Events</div>
       {!armed ? (
-        <div style={hintStyle}>Arm triggers to record sound start, sound stop, and beats.</div>
+        <div style={hintStyle}>Arm triggers to record claps, sound start, sound stop, and beats.</div>
       ) : events.length === 0 ? (
         <div style={hintStyle}>Nothing yet. Sound starts when the level holds above the threshold.</div>
       ) : (
         events.map((event, index) => (
           <div key={`${event.atMs}-${event.type}-${index}`} style={{ display: "flex", gap: 8, fontSize: 11 }}>
-            <span>{event.type === "start" ? "Sound started" : event.type === "stop" ? "Sound stopped" : "Beat"}</span>
+            <span>{event.type === "clap" ? "Clap" : event.type === "start" ? "Sound started" : event.type === "stop" ? "Sound stopped" : "Beat"}</span>
             <span style={{ opacity: 0.7 }}>{Math.round(event.level)}</span>
           </div>
         ))

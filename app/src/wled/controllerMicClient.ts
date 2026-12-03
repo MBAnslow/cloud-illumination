@@ -14,8 +14,9 @@ import {
   type LevelGateState,
 } from "./levelGate";
 import { isNativeApp } from "./nativeStream";
+import { createClapState, stepClap, type ClapState } from "./clapDetector";
 
-export type ControllerMicEventType = "start" | "stop" | "beat";
+export type ControllerMicEventType = "start" | "stop" | "beat" | "clap";
 
 export interface ControllerMicEvent {
   type: ControllerMicEventType;
@@ -44,6 +45,7 @@ export interface ControllerMicGate {
   openHoldMs: number;
   closeHoldMs: number;
   beatCooldownMs: number;
+  clapLevel: number;
 }
 
 const EMPTY_FFT = Array.from({ length: 16 }, () => 0);
@@ -72,7 +74,9 @@ let settings: ControllerMicGate = {
   openHoldMs: 60,
   closeHoldMs: 280,
   beatCooldownMs: 120,
+  clapLevel: 60,
 };
+let clap: ClapState = createClapState();
 let ws: WebSocket | null = null;
 let wantOpen = false;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -130,6 +134,7 @@ export function onControllerMicEvent(
 export function configureControllerMic(next: ControllerMicGate): void {
   if (next.armed !== settings.armed) {
     gate = createLevelGateState();
+    clap = createClapState();
     wasPeak = samplePeak;
   }
   settings = next;
@@ -212,6 +217,9 @@ function onFrame(data: {
       lastBeatAt = now;
       pushEvent("beat", sampleSmth, now);
     }
+    const clapped = stepClap(clap, sampleRaw, fft, now, { minLevel: settings.clapLevel });
+    clap = clapped.state;
+    if (clapped.clap !== null) pushEvent("clap", clapped.clap, now);
   }
   wasPeak = peak;
   scheduleStaleCheck();

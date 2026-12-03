@@ -32,7 +32,8 @@ export function ControllerMicRuntime(): null {
       const current = useSimStore.getState().controllerMic;
       const flash =
         (event.type === "start" && current.flashOnSound) ||
-        (event.type === "beat" && current.flashOnBeat);
+        (event.type === "beat" && current.flashOnBeat) ||
+        (event.type === "clap" && current.flashOnClap);
       if (!flash) return;
       // Beats can arrive eight times a second; a storm should not.
       const now = performance.now();

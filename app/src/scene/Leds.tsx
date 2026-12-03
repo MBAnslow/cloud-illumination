@@ -828,9 +828,9 @@ export function Leds() {
       // real minute), independent of sky play speed and of simFps.
       // simFps only throttles the LED contribution / strobe look.
       const now = performance.now();
-      // Sample in the cuboid's own axes. The matrix applies the same
+      // Sample in the capsule's own axes. The matrix applies the same
       // flip, mesh, and cloud chain as the arches, so the bolts stay
-      // inside the wireframe.
+      // on the wireframe.
       const boltEllipsoid = {
         rx: Math.max(1e-3, lightning.volume.size[0] * 0.5),
         ry: Math.max(1e-3, lightning.volume.size[1] * 0.5),

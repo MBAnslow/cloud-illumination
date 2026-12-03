@@ -32,6 +32,7 @@ public class LedUdpPlugin: CAPPlugin, CAPBridgedPlugin {
     private var micPort: UInt16 = 0
     private var lastAudioAt = Date.distantPast
     private var lastAudioPeak = false
+    private var loudestAudio: (raw: Double, smooth: Double, peak: Bool, fft: [Int], hz: Double)?
 
     @objc func open(_ call: CAPPluginCall) {
         guard let host = call.getString("host"), !host.isEmpty else {
@@ -233,14 +234,20 @@ public class LedUdpPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// About 20 summaries a second, with a new beat forwarded immediately.
+    /// The loudest packet in each interval is the one sent, so a clap
+    /// shorter than the interval still reaches the app.
     private func forwardAudio(_ data: Data) {
-        guard let sample = parseAudio(data) else { return }
+        guard let packet = parseAudio(data) else { return }
+        if loudestAudio == nil || packet.raw >= loudestAudio!.raw { loudestAudio = packet }
+        var sample = loudestAudio!
+        sample.peak = packet.peak || sample.peak
         let peak = sample.peak
         let rising = peak && !lastAudioPeak
         let now = Date()
         if !rising, now.timeIntervalSince(lastAudioAt) < 0.05 { return }
         lastAudioAt = now
         lastAudioPeak = peak
+        loudestAudio = nil
         notifyListeners("audio", data: [
             "kind": "sample",
             "sampleRaw": sample.raw,

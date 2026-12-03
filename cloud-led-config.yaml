@@ -8,10 +8,10 @@ ellipsoid:
 cloud:
   opacity: 0.6
   showOpacity: false
-  rotationXDeg: 0
-  rotationYDeg: 29
-  offsetX: 0.01
-  offsetY: 0.31
+  rotationXDeg: -90
+  rotationYDeg: -85
+  offsetX: -0.02
+  offsetY: 0.19
   offsetZ: 0
   applyLedOffset: true
 cloudTop:
@@ -36,7 +36,7 @@ strand:
 ambient:
   color: "#ff0000"
   intensity: 0
-  ducking: 1
+  ducking: 0.67
 directional:
   color: "#ffffff"
   intensity: 1
@@ -49,31 +49,31 @@ sky:
   enabled: true
   visualizationAmount: 1
   autoPlay: false
-  timeHours: 22.567686252673408
+  timeHours: 18.803123299459624
   cycleSeconds: 180
-  ambientScale: 3
-  sunScale: 2.93
-  moonScale: 0.88
-  sunSpread: 0.64
-  moonSpread: 0.6
-  sunBeamFocus: 0.88
+  ambientScale: 1.79
+  sunScale: 3
+  moonScale: 2.23
+  sunSpread: 0.49
+  moonSpread: 0.57
+  sunBeamFocus: 0.72
   sunTopHighlightBoost: 0
-  moonBeamFocus: 0.94
+  moonBeamFocus: 1
   lightDecay: 0
   showSpreadCones: true
   orbitRadius: 12
-  orbitRadiusX: 1.5
-  orbitRadiusY: 2
-  orbitRadiusZ: 12
-  sunHorizonStartDeg: -48
+  orbitRadiusX: 1
+  orbitRadiusY: 1
+  orbitRadiusZ: 0
+  sunHorizonStartDeg: -90
   sunHorizonFullDeg: 90
-  moonHorizonStartDeg: -8
-  moonHorizonFullDeg: 3
+  moonHorizonStartDeg: -90
+  moonHorizonFullDeg: 17
   sunStops:
     - id: sun-atmosphere-dawn
-      timeHours: 6.271701337645068
-      swatchId: deepMagenta
-      color: "#ff5e73"
+      timeHours: 5.547880889406345
+      swatchId: custom
+      color: "#872222"
       intensity: 0.64
     - id: sun-atmosphere-sunrise
       timeHours: 9.842189853073311
@@ -86,7 +86,7 @@ sky:
       color: "#FFF2D8"
       intensity: 2
     - id: sun-atmosphere-goldenHour
-      timeHours: 13.24299219175135
+      timeHours: 13.0777154861489
       swatchId: custom
       color: "#f7a240"
       intensity: 1
@@ -96,7 +96,7 @@ sky:
       color: "#FF795F"
       intensity: 1.72
     - id: sun-l4omlg-mvquy9n7
-      timeHours: 18.812290013147003
+      timeHours: 20.30473683544464
       swatchId: custom
       color: "#000000"
       intensity: 0
@@ -105,16 +105,16 @@ sky:
       swatchId: moonlitBlue
       color: "#05070d"
     - id: sun-qwesa1-mvqvq26r
-      timeHours: 17.263611963190183
+      timeHours: 18.34859970386869
       swatchId: custom
       color: "#332f4b"
     - id: sun-qpw84l-mvqvq7p3
-      timeHours: 4.493855908072742
+      timeHours: 3.2875637504903885
       swatchId: custom
       color: "#46406d"
       intensity: 0.32
     - id: sun-ixw3tv-mvuug1cc
-      timeHours: 16.164905617503365
+      timeHours: 17.22122527493388
       swatchId: custom
       color: "#463f75"
       intensity: 2
@@ -129,13 +129,13 @@ sky:
       color: "#ff7142"
   moonStops:
     - id: moon-uiyz7a-mvquwej7
-      timeHours: 5.9513995398773005
+      timeHours: 7.1166175223680375
       swatchId: custom
       color: "#000000"
     - id: moon-omqxfw-mvqvwhbi
-      timeHours: 23.40900289803718
+      timeHours: 23.762133157848112
       swatchId: custom
-      color: "#bec0aa"
+      color: "#dddece"
       intensity: 2
     - id: moon-sgxf9f-mvqvwxa6
       timeHours: 18.763603696098563
@@ -176,29 +176,29 @@ sky:
       color: "#4f4945"
       intensity: 1.11
     - id: ambient-atmosphere-moonlight
-      timeHours: 2.426839363100745
+      timeHours: 1.3367722602739727
       swatchId: custom
-      color: "#0c111d"
+      color: "#1f3975"
       intensity: 0.28
     - id: ambient-u8ks4i-mw0w5e9x
       timeHours: 17.904250876371506
       swatchId: custom
-      color: "#88535b"
+      color: "#522d34"
     - id: ambient-pfluc0-mw0w65hl
-      timeHours: 8.284887348920014
+      timeHours: 9.352889811311204
       swatchId: custom
-      color: "#4f4945"
+      color: "#8d3030"
     - id: ambient-v7e58q-mw0w6xh5
-      timeHours: 16.016401118718285
+      timeHours: 15.675065490578216
       swatchId: custom
       color: "#252a3c"
       intensity: 0.96
     - id: ambient-q1a8ho-mw0w8f7x
       timeHours: 6.972848543305288
       swatchId: custom
-      color: "#57400f"
+      color: "#61450a"
     - id: ambient-ost62c-mw0w99be
-      timeHours: 16.417736139630392
+      timeHours: 16.821169592123415
       swatchId: custom
       color: "#522e1e"
       intensity: 0.97
@@ -219,19 +219,15 @@ sky:
       color: "#FFFFFF"
       intensity: 1.73
     - id: rim-atmosphere-goldenHour
-      timeHours: 13.362912717194598
+      timeHours: 13.288449613384124
       swatchId: custom
-      color: "#FFE1A0"
+      color: "#ffbc70"
       intensity: 0.5
     - id: rim-atmosphere-dusk
       timeHours: 19.043417571537553
       swatchId: moonlitBlue
       color: "#05070d"
       intensity: 0.42
-    - id: rim-v07pmy-mvqvuwkm
-      timeHours: 1.1783239219712525
-      swatchId: moonlitBlue
-      color: "#05070d"
     - id: rim-8at750-mvqwb487
       timeHours: 15.632768118508675
       swatchId: custom
@@ -242,16 +238,16 @@ sky:
       color: "#4d2838"
       intensity: 2
     - id: rim-akkk2j-mvqwc2q1
-      timeHours: 6.543591447102703
+      timeHours: 6.057732950303091
       swatchId: custom
-      color: "#ff6b7f"
+      color: "#87222f"
     - id: rim-2qwykd-mvuts38x
       timeHours: 20.423025306748464
       swatchId: custom
       color: "#000000"
       intensity: 0
     - id: rim-pruj61-mvutsd37
-      timeHours: 3.036788620458371
+      timeHours: 2.532403599134385
       swatchId: moonlitBlue
       color: "#05070d"
     - id: rim-psgvkc-mvuui9li
@@ -261,14 +257,14 @@ sky:
     - id: rim-1bwya3-mvuukhkf
       timeHours: 18.00853743649673
       swatchId: custom
-      color: "#463f75"
+      color: "#352e60"
     - id: rim-xuiv0z-mvzkrbnw
-      timeHours: 22.799782330831825
+      timeHours: 23.88154747592351
       swatchId: custom
-      color: "#65624e"
+      color: "#5a542a"
       intensity: 0.14
     - id: rim-n9reyd-mw0w3kmt
-      timeHours: 4.81484200002531
+      timeHours: 4.019235879978233
       swatchId: custom
       color: "#463f75"
     - id: rim-6f9cj0-mw0zvqja
@@ -276,8 +272,8 @@ sky:
       swatchId: custom
       color: "#000000"
   rimEnabled: true
-  rimScale: 0.41
-  rimWidth: 1
+  rimScale: 0.65
+  rimWidth: 0.58
   ambientOcclusion: 1
   ambientShadowFloor: 0
   sunBeamCenterColor: "#ffffff"
@@ -289,7 +285,7 @@ sky:
 wled:
   host: http://10.0.9.70/
   fps: 26
-  enabled: false
+  enabled: true
   brightness: 1
 lightning:
   enabled: true
@@ -301,11 +297,11 @@ lightning:
     highlight1:
       - id: lcs-w0oznl
         t: 0
-        color: "#dbe8ff"
+        color: "#aecaf9"
     highlight2:
       - id: lcs-o6bhtp
         t: 0
-        color: "#fff8c7"
+        color: "#f3f0dd"
   intensityRange:
     - 2.29
     - 3
@@ -390,38 +386,38 @@ lightning:
         backgroundGain: 0.25
         thunderDelayMs: 800
         pan: 0
-  strikesPerMinute: 15
+  strikesPerMinute: 6
   strikePerMinute: 2.9
   spritesPerMinute: 0.5
-  falloffDistance: 0.12364425162689804
-  falloffCurve: 8
+  falloffDistance: 0.1445086705202312
+  falloffCurve: 6.05
   minCluster: 3
-  flashReach: 0.063
-  flashGlow: 0.032
-  restrikes: 5
-  flashDelayMs: 0
+  flashReach: 0.079
+  flashGlow: 0.05
+  restrikes: 3
+  flashDelayMs: 240
   afterglowRange:
-    - 40
-    - 250
+    - 20
+    - 190
   boltColor: "#ffffff"
-  secondaryColor: "#f2f9be"
+  secondaryColor: "#f0f3dd"
   boltSegments: 10
   boltJitterRange:
     - 0.25
     - 0.7000000000000001
   travelSpeedRange:
-    - 0.4
-    - 0.8
-  subFlashes: 0
+    - 0.61
+    - 1
+  subFlashes: 0.4
   spanScale: 1
   minSpanScale: 0.6900000000000001
   volume:
     size:
-      - 0.129
-      - 0.193
-      - 0.124
+      - 0.155
+      - 0.208
+      - 0.156
     center:
-      - -0.01
+      - 0.006
       - -0.084
       - -0.002
     visible: true
@@ -442,6 +438,7 @@ lightning:
   backgroundGain: 0.25
   boltPitchJitterCents: 200
   thunderDelayMs: 800
+  soundEnabled: true
   pan: 0
   simFps: 60
 dayCycle:
@@ -5617,8 +5614,8 @@ mapping:
   maxSegmentLength: 0.05
   showBumpSurfaces: true
   showBallSensors: true
-  bumpLightOpacity: 1
-  pyramidLightOpacity: 1
+  bumpLightOpacity: 0.82
+  pyramidLightOpacity: 0.79
   bumpAdditivity: 0.2
   meshSurfaceOpacity: 0.65
   bumpSurfaceOpacity: 0.62
@@ -5626,7 +5623,7 @@ mapping:
   useBakedSurface: false
   bakedSurfaceSignature: null
   bakeSurfaceRequestNonce: 0
-  mappingLightAngleDeg: 0
+  mappingLightAngleDeg: 70
   mappingLightElevationDeg: 167
   mappingLightRadius: 0.25
   mappingLightIntensity: 0.8
@@ -5637,26 +5634,26 @@ mapping:
   gaussians:
     - id: gaussian-7d5qhi-mv9ql39n
       pos:
-        - 0.0007949013399635857
-        - -0.08511902513430472
-        - 0.04933803156018235
+        - -0.014102212172929632
+        - -0.08699552277361507
+        - 0.04933803156018257
       normal:
         - 0
         - 6.123234262925839e-17
         - 1
-      amplitude: 0.02
-      width: 0.013794340278131506
+      amplitude: 0.025
+      width: 0.011823720238398432
       height: 0.01970620039733072
       rotationDeg: 0
     - id: gaussian-itsmqo-mv9qlguz
       pos:
-        - -0.0014504694759317274
-        - -0.03541426399266043
-        - 0.04760455378018302
+        - -0.008861605444911963
+        - -0.028617476085081042
+        - 0.0451682997967503
       normal:
         - 0
-        - 0.2619984206706558
-        - 0.9650683020211999
+        - 0.40012773669919854
+        - 0.9164593795275253
       amplitude: 0.02
       width: 0.013794340278131506
       height: 0.017735580357597647
@@ -5769,10 +5766,12 @@ ui:
 controllerMic:
   armed: true
   port: 11988
-  threshold: 23
-  hysteresis: 16
-  openHoldMs: 30
-  closeHoldMs: 130
-  beatCooldownMs: 80
+  threshold: 195
+  hysteresis: 0
+  openHoldMs: 0
+  closeHoldMs: 40
+  beatCooldownMs: 40
   flashOnSound: false
   flashOnBeat: false
+  flashOnClap: true
+  clapLevel: 60

@@ -1,331 +1,231 @@
 import type { EllipsoidParams } from "../state";
 
 /**
- * Bolts crawl the faces of the lightning cuboid. A chord through the
- * interior stays far from the LEDs, which sit out near the boundary.
+ * Bolts crawl the skin of a capsule fitted inside the lightning volume:
+ * its longest side is the axis, the other two set an oval cross-section,
+ * and the ends are rounded. A chord through the interior would stay far
+ * from the LEDs, which sit out near the boundary.
+ *
+ * Work happens in a unit space where the capsule is a segment of
+ * half-length `len` along `axis` with radius 1; `scale` maps it back.
  */
 
 type Vec3 = [number, number, number];
 
-const FACE = [
-  { axis: 0, sign: 1, u: 1, v: 2 },
-  { axis: 0, sign: -1, u: 1, v: 2 },
-  { axis: 1, sign: 1, u: 0, v: 2 },
-  { axis: 1, sign: -1, u: 0, v: 2 },
-  { axis: 2, sign: 1, u: 0, v: 1 },
-  { axis: 2, sign: -1, u: 0, v: 1 },
-] as const;
+/** Furthest a kink may push sideways, as a share of the capsule radius. */
+const MAX_KINK = 0.55;
 
-interface Surf {
-  face: number;
-  u: number;
-  v: number;
+interface Capsule {
+  axis: 0 | 1 | 2;
+  /** Straight half-length in unit space. */
+  len: number;
+  scale: Vec3;
 }
 
 export interface SurfacePolyline {
   points: Vec3[];
-  /** Face each vertex sits on. Edge vertices use the face of the incoming leg. */
-  faces: number[];
+  /** The same vertices in the capsule's unit space. */
+  unit: Vec3[];
 }
 
 function rand(): number {
   return Math.random();
 }
 
-function halfOf(box: EllipsoidParams): [number, number, number] {
-  return [
+export function capsuleOf(box: EllipsoidParams): Capsule {
+  const half: Vec3 = [
     Math.max(1e-4, box.rx),
     Math.max(1e-4, box.ry),
     Math.max(1e-4, box.rz),
   ];
+  const axis = (half[0] >= half[1] && half[0] >= half[2] ? 0 : half[1] >= half[2] ? 1 : 2) as
+    | 0
+    | 1
+    | 2;
+  const others = [0, 1, 2].filter((i) => i !== axis);
+  const cap = Math.min(half[others[0]!]!, half[others[1]!]!);
+  const scale: Vec3 = [half[0], half[1], half[2]];
+  scale[axis] = cap;
+  return { axis, len: Math.max(0, half[axis] - cap) / cap, scale };
 }
 
-function onFace(
-  face: number,
-  u: number,
-  v: number,
-  half: [number, number, number],
-): Vec3 {
-  const f = FACE[face];
+function sub(a: Vec3, b: Vec3): Vec3 {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function add(a: Vec3, b: Vec3, k = 1): Vec3 {
+  return [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+}
+
+function dot(a: Vec3, b: Vec3): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function cross(a: Vec3, b: Vec3): Vec3 {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+function norm(a: Vec3): number {
+  return Math.hypot(a[0], a[1], a[2]);
+}
+
+function unitVec(a: Vec3): Vec3 {
+  const n = norm(a);
+  return n > 1e-12 ? [a[0] / n, a[1] / n, a[2] / n] : [0, 0, 0];
+}
+
+function randomDirection(): Vec3 {
+  for (;;) {
+    const v: Vec3 = [rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1];
+    const n = norm(v);
+    if (n > 1e-3 && n <= 1) return [v[0] / n, v[1] / n, v[2] / n];
+  }
+}
+
+function axisPoint(c: Capsule, q: Vec3): Vec3 {
   const p: Vec3 = [0, 0, 0];
-  p[f.axis] = f.sign * half[f.axis];
-  p[f.u] = u;
-  p[f.v] = v;
+  p[c.axis] = Math.max(-c.len, Math.min(c.len, q[c.axis]));
   return p;
 }
 
-function faceCoords(face: number, p: Vec3): { u: number; v: number } {
-  const f = FACE[face];
-  return { u: p[f.u], v: p[f.v] };
+/** Outward unit normal at a surface point (unit space). */
+function normalAt(c: Capsule, q: Vec3): Vec3 {
+  return unitVec(sub(q, axisPoint(c, q)));
 }
 
-function opposite(face: number): number {
-  return face ^ 1;
-}
-
-function adjacent(a: number, b: number): boolean {
-  return FACE[a].axis !== FACE[b].axis;
-}
-
-function pickFace(half: [number, number, number]): number {
-  const area = [
-    half[1] * half[2],
-    half[1] * half[2],
-    half[0] * half[2],
-    half[0] * half[2],
-    half[0] * half[1],
-    half[0] * half[1],
-  ];
-  let sum = 0;
-  for (const a of area) sum += a;
-  let r = rand() * sum;
-  for (let i = 0; i < area.length; i++) {
-    r -= area[i];
-    if (r <= 0) return i;
+/** Nearest point on the capsule skin, pushing out from the axis. */
+function project(c: Capsule, q: Vec3): Vec3 {
+  const s = axisPoint(c, q);
+  let d = sub(q, s);
+  if (norm(d) < 1e-9) {
+    d = randomDirection();
+    d[c.axis] = 0;
+    if (norm(d) < 1e-9) d[(c.axis + 1) % 3] = 1;
   }
-  return area.length - 1;
+  return add(s, unitVec(d));
 }
 
-function sampleOnFace(
-  face: number,
-  half: [number, number, number],
-  span: number,
-): Surf {
-  const f = FACE[face];
+function toWorld(c: Capsule, q: Vec3): Vec3 {
+  return [q[0] * c.scale[0], q[1] * c.scale[1], q[2] * c.scale[2]];
+}
+
+/** Area-weighted point on the skin; `span` keeps it toward the middle. */
+function sampleAnywhere(c: Capsule, span: number): Vec3 {
   const s = Math.max(0.05, Math.min(1, span));
-  return {
-    face,
-    u: (rand() * 2 - 1) * half[f.u] * s,
-    v: (rand() * 2 - 1) * half[f.v] * s,
-  };
-}
-
-/** Place `b`, which lies on face B, into face A's in-plane coordinates. */
-function unfoldOnto(
-  faceA: number,
-  faceB: number,
-  uB: number,
-  vB: number,
-  half: [number, number, number],
-): { u: number; v: number } {
-  const pb = onFace(faceB, uB, vB, half);
-  const A = FACE[faceA];
-  const B = FACE[faceB];
-  const onU = A.u === B.axis;
-  const edgeCoord = B.sign * half[B.axis];
-  const dist = Math.abs(A.sign * half[A.axis] - pb[A.axis]);
-  const outward = edgeCoord >= 0 ? 1 : -1;
-  const alongEdge = pb[onU ? A.v : A.u];
-  const crossed = edgeCoord + outward * dist;
-  return onU ? { u: crossed, v: alongEdge } : { u: alongEdge, v: crossed };
-}
-
-function attachment(
-  faceA: number,
-  faceB: number,
-  half: [number, number, number],
-): { onU: boolean; edge: number; outward: number } {
-  const A = FACE[faceA];
-  const B = FACE[faceB];
-  const onU = A.u === B.axis;
-  const edge = B.sign * half[B.axis];
-  return { onU, edge, outward: edge >= 0 ? 1 : -1 };
-}
-
-function unfoldedToMid(
-  startFace: number,
-  midFace: number,
-  u: number,
-  v: number,
-  half: [number, number, number],
-): Vec3 {
-  const att = attachment(startFace, midFace, half);
-  const s = att.onU ? u : v;
-  const transverse = att.onU ? v : u;
-  const d = (s - att.edge) * att.outward;
-  const S = FACE[startFace];
-  const M = FACE[midFace];
-  const p: Vec3 = [0, 0, 0];
-  p[M.axis] = M.sign * half[M.axis];
-  // Leaving the start face, this coordinate runs from that face's plane
-  // toward the opposite side of the box. It does not follow `outward`,
-  // which only says which edge of the start face we crossed.
-  p[S.axis] = S.sign * (half[S.axis] - d);
-  p[3 - S.axis - M.axis] = transverse;
-  return p;
-}
-
-interface Leg {
-  face: number;
-  from: Vec3;
-  to: Vec3;
-}
-
-function edgeBetween(
-  a: Surf,
-  b: Surf,
-  half: [number, number, number],
-): Vec3 {
-  const end = unfoldOnto(a.face, b.face, b.u, b.v, half);
-  const att = attachment(a.face, b.face, half);
-  const aC = att.onU ? a.u : a.v;
-  const bC = att.onU ? end.u : end.v;
-  const denom = bC - aC;
-  const t = Math.abs(denom) < 1e-8 ? 0 : (att.edge - aC) / denom;
-  const clamped = Math.max(0, Math.min(1, t));
-  const u = a.u + (end.u - a.u) * clamped;
-  const v = a.v + (end.v - a.v) * clamped;
-  return onFace(a.face, att.onU ? att.edge : u, att.onU ? v : att.edge, half);
-}
-
-function legsFor(
-  a: Surf,
-  b: Surf,
-  half: [number, number, number],
-): Leg[] {
-  const start = onFace(a.face, a.u, a.v, half);
-  const end = onFace(b.face, b.u, b.v, half);
-  if (a.face === b.face) return [{ face: a.face, from: start, to: end }];
-  if (adjacent(a.face, b.face)) {
-    const edge = edgeBetween(a, b, half);
-    return [
-      { face: a.face, from: start, to: edge },
-      { face: b.face, from: edge, to: end },
-    ];
+  const tube = c.len / (c.len + 1);
+  if (rand() < tube) {
+    const around = randomDirection();
+    around[c.axis] = 0;
+    const q = unitVec(around);
+    q[c.axis] = (rand() * 2 - 1) * c.len * s;
+    return project(c, q);
   }
-  const mids = [0, 1, 2, 3, 4, 5].filter(
-    (face) => face !== a.face && face !== opposite(a.face) && adjacent(a.face, face),
-  );
-  const mid = mids[Math.floor(rand() * mids.length)] ?? 0;
-  const endOnMid = unfoldOnto(mid, b.face, b.u, b.v, half);
-  const folded = unfoldOnto(a.face, mid, endOnMid.u, endOnMid.v, half);
-  const att = attachment(a.face, mid, half);
-  const aC = att.onU ? a.u : a.v;
-  const bC = att.onU ? folded.u : folded.v;
-  const width = half[FACE[a.face].axis] * 2;
-  const edge2 = att.edge + att.outward * width;
-  const tAt = (edge: number) => {
-    const denom = bC - aC;
-    if (Math.abs(denom) < 1e-8) return 0;
-    return Math.max(0, Math.min(1, (edge - aC) / denom));
-  };
-  const at = (t: number) => ({
-    u: a.u + (folded.u - a.u) * t,
-    v: a.v + (folded.v - a.v) * t,
-  });
-  const t1 = tAt(att.edge);
-  const t2 = tAt(edge2);
-  const p1 = at(t1);
-  const p2 = at(t2);
-  const edgeNear = onFace(
-    a.face,
-    att.onU ? att.edge : p1.u,
-    att.onU ? p1.v : att.edge,
-    half,
-  );
-  const edgeFar = unfoldedToMid(a.face, mid, p2.u, p2.v, half);
-  return [
-    { face: a.face, from: start, to: edgeNear },
-    { face: mid, from: edgeNear, to: edgeFar },
-    { face: b.face, from: edgeFar, to: end },
-  ];
-}
-
-function legLength(leg: Leg): number {
-  const dx = leg.to[0] - leg.from[0];
-  const dy = leg.to[1] - leg.from[1];
-  const dz = leg.to[2] - leg.from[2];
-  return Math.hypot(dx, dy, dz);
-}
-
-function clampFace(
-  face: number,
-  u: number,
-  v: number,
-  half: [number, number, number],
-): { u: number; v: number } {
-  const f = FACE[face];
-  const hu = half[f.u];
-  const hv = half[f.v];
-  return {
-    u: Math.max(-hu, Math.min(hu, u)),
-    v: Math.max(-hv, Math.min(hv, v)),
-  };
-}
-
-function traceLegs(
-  legs: Leg[],
-  segments: number,
-  jitter: number,
-  half: [number, number, number],
-): SurfacePolyline {
-  const lengths = legs.map(legLength);
-  const total = lengths.reduce((sum, len) => sum + len, 0) || 1;
-  const usable = legs
-    .map((leg, i) => ({ leg, len: lengths[i] }))
-    .filter((entry) => entry.len > 1e-6);
-  const route = usable.length > 0 ? usable : legs.map((leg, i) => ({ leg, len: lengths[i] }));
-  const counts = route.map((entry) =>
-    Math.max(1, Math.round(Math.max(2, segments) * (entry.len / total))),
-  );
-  let sum = counts.reduce((s, n) => s + n, 0);
-  while (sum > Math.max(2, segments) && counts.some((n) => n > 1)) {
-    let idx = 0;
-    for (let i = 1; i < counts.length; i++) if (counts[i] > counts[idx]) idx = i;
-    if (counts[idx] <= 1) break;
-    counts[idx] -= 1;
-    sum -= 1;
+  for (let i = 0; i < 32; i++) {
+    const dir = randomDirection();
+    if (Math.abs(dir[c.axis]) > s) continue;
+    const q: Vec3 = [dir[0], dir[1], dir[2]];
+    q[c.axis] += dir[c.axis] >= 0 ? c.len : -c.len;
+    return q;
   }
-  const points: Vec3[] = [];
-  const faces: number[] = [];
-  const lateral = Math.max(0, jitter) * total;
-  for (let li = 0; li < route.length; li++) {
-    const { leg } = route[li];
-    const n = counts[li];
-    const from = faceCoords(leg.face, leg.from);
-    const to = faceCoords(leg.face, leg.to);
-    const du = to.u - from.u;
-    const dv = to.v - from.v;
-    const plen = Math.hypot(du, dv) || 1;
-    const pu = -dv / plen;
-    const pv = du / plen;
-    const freq = 1 + Math.floor(rand() * 3);
-    const phase = rand() * Math.PI * 2;
-    const waveAmp = (rand() * 2 - 1) * lateral * 0.55;
-    const startI = li === 0 ? 0 : 1;
-    for (let i = startI; i <= n; i++) {
-      const t = n === 0 ? 0 : i / n;
-      const anchor = Math.sin(t * Math.PI);
-      const noise = (rand() * 2 - 1) * lateral * 0.3 * anchor;
-      const wave = Math.sin(t * Math.PI * freq + phase) * waveAmp * anchor;
-      const off = noise + wave;
-      const clamped = clampFace(
-        leg.face,
-        from.u + du * t + pu * off,
-        from.v + dv * t + pv * off,
-        half,
-      );
-      points.push(onFace(leg.face, clamped.u, clamped.v, half));
-      faces.push(leg.face);
+  const q = randomDirection();
+  q[c.axis] = 0;
+  return project(c, q);
+}
+
+/** A point whose outward normal leans up (+y) or down (−y). */
+function sampleFacing(c: Capsule, up: boolean, span: number): Vec3 {
+  const s = Math.max(0.05, Math.min(1, span));
+  const minLean = Math.cos(s * (Math.PI / 3));
+  const sign = up ? 1 : -1;
+  let best: Vec3 | null = null;
+  let bestLean = -Infinity;
+  for (let i = 0; i < 64; i++) {
+    const q = sampleAnywhere(c, 1);
+    const lean = normalAt(c, q)[1] * sign;
+    if (lean >= minLean) return q;
+    if (lean > bestLean) {
+      bestLean = lean;
+      best = q;
     }
   }
-  if (points.length < 2) {
-    const only = route[0].leg;
-    return { points: [only.from, only.to], faces: [only.face, only.face] };
-  }
-  return { points, faces };
+  return best ?? project(c, [0, sign * (c.axis === 1 ? c.len + 1 : 1), 0]);
 }
 
-function pathLength(points: Vec3[]): number {
+/** Straight chord pressed onto the skin, detouring when it would cut through the axis. */
+function routeWaypoints(c: Capsule, a: Vec3, b: Vec3): Vec3[] {
+  const mid: Vec3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+  const offAxis = norm(sub(mid, axisPoint(c, mid)));
+  if (offAxis >= 0.35) return [a, b];
+  const along = unitVec(sub(b, a));
+  let side = randomDirection();
+  side = unitVec(sub(side, [along[0] * dot(side, along), along[1] * dot(side, along), along[2] * dot(side, along)]));
+  if (norm(side) < 1e-6) side = normalAt(c, a);
+  return [a, project(c, add(mid, side, 1.5)), b];
+}
+
+function arcLength(points: Vec3[]): number {
   let total = 0;
-  for (let i = 1; i < points.length; i++) {
-    total += Math.hypot(
-      points[i][0] - points[i - 1][0],
-      points[i][1] - points[i - 1][1],
-      points[i][2] - points[i - 1][2],
-    );
-  }
+  for (let i = 1; i < points.length; i++) total += norm(sub(points[i]!, points[i - 1]!));
   return total;
+}
+
+function trace(c: Capsule, a: Vec3, b: Vec3, segments: number, jitter: number): Vec3[] {
+  const stops = routeWaypoints(c, a, b);
+  const legLens = stops.slice(1).map((p, i) => norm(sub(p, stops[i]!)));
+  const totalChord = legLens.reduce((s, n) => s + n, 0) || 1;
+  const n = Math.max(2, Math.floor(segments));
+  const counts = legLens.map((len) => Math.max(1, Math.round(n * (len / totalChord))));
+
+  const base: Vec3[] = [project(c, stops[0]!)];
+  for (let li = 0; li < legLens.length; li++) {
+    const from = stops[li]!;
+    const to = stops[li + 1]!;
+    const k = counts[li]!;
+    for (let i = 1; i <= k; i++) {
+      const t = i / k;
+      base.push(project(c, add(from, sub(to, from), t)));
+    }
+  }
+
+  // Points pressed out from near the axis land unevenly; split long steps
+  // on the skin so no straight segment cuts through the inside.
+  for (let pass = 0; pass < 4; pass++) {
+    const limit = (arcLength(base) / n) * 1.6;
+    let split = false;
+    for (let i = base.length - 1; i > 0; i--) {
+      const a = base[i - 1]!;
+      const b = base[i]!;
+      if (norm(sub(b, a)) <= limit) continue;
+      base.splice(i, 0, project(c, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]));
+      split = true;
+    }
+    if (!split) break;
+  }
+
+  const lateral = Math.max(0, jitter) * arcLength(base);
+  const freq = 1 + Math.floor(rand() * 3);
+  const phase = rand() * Math.PI * 2;
+  const waveAmp = (rand() * 2 - 1) * lateral * 0.55;
+  const last = base.length - 1;
+  const out: Vec3[] = [base[0]!];
+  for (let i = 1; i < last; i++) {
+    const t = i / last;
+    const anchor = Math.sin(t * Math.PI);
+    const tangent = unitVec(sub(base[i + 1]!, base[i - 1]!));
+    const side = unitVec(cross(tangent, normalAt(c, base[i]!)));
+    // A round skin has no edge to stop a kink; unchecked it wraps around.
+    const off = Math.max(
+      -MAX_KINK,
+      Math.min(
+        MAX_KINK,
+        (rand() * 2 - 1) * lateral * 0.3 * anchor +
+          Math.sin(t * Math.PI * freq + phase) * waveAmp * anchor,
+      ),
+    );
+    out.push(project(c, add(base[i]!, side, off)));
+  }
+  out.push(base[last]!);
+  return out;
 }
 
 export function sampleSurfacePolyline(
@@ -336,29 +236,22 @@ export function sampleSurfacePolyline(
   minSpanScale: number,
   ground: boolean,
 ): SurfacePolyline {
-  const half = halfOf(box);
-  const mean = (half[0] + half[1] + half[2]) / 3;
+  const c = capsuleOf(box);
+  const mean = (Math.max(1e-4, box.rx) + Math.max(1e-4, box.ry) + Math.max(1e-4, box.rz)) / 3;
   const minLen = Math.max(0, minSpanScale) * mean;
-  let built = traceLegs(
-    legsFor(
-      ground ? sampleOnFace(2, half, spanScale) : sampleOnFace(pickFace(half), half, spanScale),
-      ground ? sampleOnFace(3, half, spanScale) : sampleOnFace(pickFace(half), half, spanScale),
-      half,
-    ),
-    segments,
-    jitter,
-    half,
-  );
-  for (let tries = 0; tries < 12 && pathLength(built.points) < minLen; tries++) {
-    const a = ground
-      ? sampleOnFace(2, half, spanScale)
-      : sampleOnFace(pickFace(half), half, spanScale);
-    const b = ground
-      ? sampleOnFace(3, half, spanScale)
-      : sampleOnFace(pickFace(half), half, spanScale);
-    built = traceLegs(legsFor(a, b, half), segments, jitter, half);
+  const ends = (): [Vec3, Vec3] =>
+    ground
+      ? [sampleFacing(c, true, spanScale), sampleFacing(c, false, spanScale)]
+      : [sampleAnywhere(c, spanScale), sampleAnywhere(c, spanScale)];
+  let unit: Vec3[] = [];
+  let points: Vec3[] = [];
+  for (let tries = 0; tries < 13; tries++) {
+    const [a, b] = ends();
+    unit = trace(c, a, b, segments, jitter);
+    points = unit.map((q) => toWorld(c, q));
+    if (arcLength(points) >= minLen) break;
   }
-  return built;
+  return { points, unit };
 }
 
 export interface SurfaceBranch {
@@ -367,63 +260,98 @@ export interface SurfaceBranch {
   forkVertex: number;
 }
 
-/** Short forks that stay on the same face as the vertex they leave. */
+/** Short forks that leave the main channel sideways along the skin. */
 export function sampleSurfaceBranches(
   bolt: SurfacePolyline,
   branchProb: number,
   jitter: number,
-  halfBox: EllipsoidParams,
+  box: EllipsoidParams,
 ): SurfaceBranch[] {
   const p = Math.max(0, Math.min(1, branchProb));
-  if (p <= 0 || bolt.points.length < 3) return [];
-  const half = halfOf(halfBox);
+  if (p <= 0 || bolt.unit.length < 3) return [];
+  const c = capsuleOf(box);
   const branches: SurfaceBranch[] = [];
-  const remainFrom = (index: number) => {
-    let total = 0;
-    for (let i = index + 1; i < bolt.points.length; i++) {
-      total += Math.hypot(
-        bolt.points[i][0] - bolt.points[i - 1][0],
-        bolt.points[i][1] - bolt.points[i - 1][1],
-        bolt.points[i][2] - bolt.points[i - 1][2],
-      );
-    }
-    return total;
-  };
-  for (let vi = 1; vi < bolt.points.length - 1; vi++) {
+  const remainFrom = (index: number) => arcLength(bolt.unit.slice(index));
+  for (let vi = 1; vi < bolt.unit.length - 1; vi++) {
     if (rand() >= p) continue;
-    const face = bolt.faces[vi] ?? bolt.faces[vi - 1] ?? 0;
-    const origin = faceCoords(face, bolt.points[vi]);
-    let du = rand() * 2 - 1;
-    let dv = rand() * 2 - 1;
-    const dlen = Math.hypot(du, dv) || 1;
-    du /= dlen;
-    dv /= dlen;
+    const origin = bolt.unit[vi]!;
+    const normal = normalAt(c, origin);
+    const along = unitVec(sub(bolt.unit[vi + 1]!, bolt.unit[vi - 1]!));
+    const side = unitVec(cross(along, normal));
+    const lean = rand() * 2 - 1;
+    let dir = unitVec(add(along, side, lean * 1.6));
     const branchLen = Math.max(1e-4, remainFrom(vi) * (0.25 + rand() * 0.2));
     const segs = 2 + Math.floor(rand() * 3);
-    const pts: Vec3[] = [bolt.points[vi]];
-    let u = origin.u;
-    let v = origin.v;
-    let blocked = false;
+    const step = branchLen / segs;
+    const unitPath: Vec3[] = [origin];
+    let at = origin;
     for (let k = 1; k <= segs; k++) {
-      if (blocked) break;
-      const step = branchLen / segs;
       const anchor = Math.sin((k / segs) * Math.PI);
+      const n = normalAt(c, at);
+      const across = unitVec(cross(dir, n));
       const j = (rand() * 2 - 1) * jitter * branchLen * 0.25 * anchor;
-      const nu = u + du * step - dv * j;
-      const nv = v + dv * step + du * j;
-      const clamped = clampFace(face, nu, nv, half);
-      blocked =
-        Math.abs(clamped.u - nu) > 1e-6 || Math.abs(clamped.v - nv) > 1e-6;
-      u = clamped.u;
-      v = clamped.v;
-      pts.push(onFace(face, u, v, half));
+      const next = project(c, add(add(at, dir, step), across, j));
+      dir = unitVec(sub(next, at));
+      at = next;
+      unitPath.push(next);
     }
-    if (pts.length < 2) continue;
     branches.push({
-      path: pts,
+      path: unitPath.map((q) => toWorld(c, q)),
       strength: 0.45 + rand() * 0.2,
       forkVertex: vi,
     });
   }
   return branches;
+}
+
+/** Line segments outlining the capsule, for the volume guide. */
+export function capsuleOutline(box: EllipsoidParams, rings = 48): Float32Array {
+  const c = capsuleOf(box);
+  const others = [0, 1, 2].filter((i) => i !== c.axis) as [number, number];
+  const segs: number[] = [];
+  const push = (a: Vec3, b: Vec3) => {
+    const wa = toWorld(c, a);
+    const wb = toWorld(c, b);
+    segs.push(wa[0], wa[1], wa[2], wb[0], wb[1], wb[2]);
+  };
+  const ringAt = (axial: number, radius: number) => {
+    for (let i = 0; i < rings; i++) {
+      const a0 = (i / rings) * Math.PI * 2;
+      const a1 = ((i + 1) / rings) * Math.PI * 2;
+      const p0: Vec3 = [0, 0, 0];
+      const p1: Vec3 = [0, 0, 0];
+      p0[c.axis] = axial;
+      p1[c.axis] = axial;
+      p0[others[0]] = Math.cos(a0) * radius;
+      p0[others[1]] = Math.sin(a0) * radius;
+      p1[others[0]] = Math.cos(a1) * radius;
+      p1[others[1]] = Math.sin(a1) * radius;
+      push(p0, p1);
+    }
+  };
+  ringAt(-c.len, 1);
+  ringAt(0, 1);
+  ringAt(c.len, 1);
+  for (let m = 0; m < 4; m++) {
+    const ang = (m / 4) * Math.PI * 2;
+    const dir: Vec3 = [0, 0, 0];
+    dir[others[0]] = Math.cos(ang);
+    dir[others[1]] = Math.sin(ang);
+    const meridian: Vec3[] = [];
+    const steps = 16;
+    for (let i = 0; i <= steps; i++) {
+      const th = -Math.PI / 2 + (i / steps) * (Math.PI / 2);
+      const q: Vec3 = [dir[0] * Math.cos(th), dir[1] * Math.cos(th), dir[2] * Math.cos(th)];
+      q[c.axis] = -c.len + Math.sin(th);
+      meridian.push(q);
+    }
+    for (let i = 0; i <= steps; i++) {
+      const th = (i / steps) * (Math.PI / 2);
+      const q: Vec3 = [dir[0] * Math.cos(th), dir[1] * Math.cos(th), dir[2] * Math.cos(th)];
+      q[c.axis] = c.len + Math.sin(th);
+      meridian.push(q);
+    }
+    for (let i = 1; i < meridian.length; i++) push(meridian[i - 1]!, meridian[i]!);
+  }
+  return new Float32Array(segs);
 }

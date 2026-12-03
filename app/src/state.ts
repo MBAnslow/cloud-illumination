@@ -211,8 +211,9 @@ export interface LightningParams {
    */
   minSpanScale: number;
   /**
-   * Cuboid, in metres, that bolts are generated inside. `size` is the full
-   * width, height and depth. `center` is in the same space as the LED arches.
+   * Bounds, in metres, of the capsule bolts crawl over. `size` is the full
+   * width, height and depth; the longest side is the capsule's axis.
+   * `center` is in the same space as the LED arches.
    */
   volume: LightningVolume;
   /** Hour in [0, 24) at which lightning activity switches on. */
@@ -844,6 +845,10 @@ export interface ControllerMicParams {
   flashOnSound: boolean;
   /** Fire a cloud lightning flash on each controller beat flag. */
   flashOnBeat: boolean;
+  /** Fire a cloud lightning flash on a short, sharp sound such as a clap. */
+  flashOnClap: boolean;
+  /** Loudest a clap has to reach, 0–255 raw level. */
+  clapLevel: number;
 }
 
 export type MappingMode = "ellipsoid" | "mesh";
@@ -1311,8 +1316,10 @@ const DEFAULTS = {
     openHoldMs: 60,
     closeHoldMs: 280,
     beatCooldownMs: 120,
-    flashOnSound: true,
-    flashOnBeat: true,
+    flashOnSound: false,
+    flashOnBeat: false,
+    flashOnClap: true,
+    clapLevel: 60,
   } as ControllerMicParams,
 };
 
@@ -2407,6 +2414,8 @@ function resolveControllerMic(input: unknown): ControllerMicParams {
     beatCooldownMs: num(saved.beatCooldownMs, d.beatCooldownMs, 40, 600),
     flashOnSound: typeof saved.flashOnSound === "boolean" ? saved.flashOnSound : d.flashOnSound,
     flashOnBeat: typeof saved.flashOnBeat === "boolean" ? saved.flashOnBeat : d.flashOnBeat,
+    flashOnClap: typeof saved.flashOnClap === "boolean" ? saved.flashOnClap : d.flashOnClap,
+    clapLevel: num(saved.clapLevel, d.clapLevel, 5, 255),
   };
 }
 

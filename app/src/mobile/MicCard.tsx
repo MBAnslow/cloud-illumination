@@ -12,6 +12,7 @@ function useMic() {
 }
 
 function eventLabel(event: ControllerMicEvent): string {
+  if (event.type === "clap") return "Clap";
   if (event.type === "beat") return "Beat";
   if (event.type === "start") return "Sound";
   return "Quiet";
@@ -56,8 +57,22 @@ export function MicCard() {
         checked={mic.armed}
         onChange={(armed) => setMic({ armed })}
       />
+      <SwitchRow
+        label="Claps flash"
+        checked={mic.flashOnClap}
+        onChange={(flashOnClap) => setMic({ flashOnClap })}
+      />
       <Slider
-        label="Threshold"
+        label="Clap loudness"
+        value={mic.clapLevel}
+        min={5}
+        max={255}
+        step={1}
+        format={(v) => v.toFixed(0)}
+        onChange={(clapLevel) => setMic({ clapLevel })}
+      />
+      <Slider
+        label="Sound threshold"
         value={mic.threshold}
         min={1}
         max={255}
@@ -75,6 +90,11 @@ export function MicCard() {
         checked={mic.flashOnBeat}
         onChange={(flashOnBeat) => setMic({ flashOnBeat })}
       />
+      <div className="m-hint">
+        A clap is a sharp sound that dies away at once; talking and music
+        stay loud for longer and do not count. Lower Clap loudness if
+        claps are missed.
+      </div>
       <div className="m-hint">
         On the controller, set AudioReactive sync mode to Send. It has to be on
         this same Wi-Fi.

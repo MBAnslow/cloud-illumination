@@ -266,12 +266,17 @@ function listenForControllerMic(port: number) {
   });
   // Forward mic summaries at about 20 Hz. A fresh beat flag is sent
   // immediately so the trigger latency is bounded by the packet rate.
+  // The loudest packet in each interval is the one sent, so a clap
+  // shorter than the interval still reaches the app.
   const FRAME_INTERVAL_MS = 50;
   let lastForwardAt = 0;
   let lastForwardedPeak = false;
+  let loudest: ReturnType<typeof parseWledAudioPacket> = null;
   sock.on("message", (msg) => {
-    const parsed = parseWledAudioPacket(msg);
-    if (!parsed) return;
+    const packet = parseWledAudioPacket(msg);
+    if (!packet) return;
+    if (!loudest || packet.sampleRaw >= loudest.sampleRaw) loudest = packet;
+    const parsed = { ...loudest, samplePeak: packet.samplePeak || loudest.samplePeak };
     audioPackets++;
     audioError = null;
     if (audioPackets === 1 || audioPackets % 1000 === 0) {
@@ -284,6 +289,7 @@ function listenForControllerMic(port: number) {
     if (!risingBeat && now - lastForwardAt < FRAME_INTERVAL_MS) return;
     lastForwardAt = now;
     lastForwardedPeak = parsed.samplePeak;
+    loudest = null;
     broadcastJson({
       type: "wledAudio",
       version: parsed.version,

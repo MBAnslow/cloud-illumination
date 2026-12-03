@@ -56,7 +56,7 @@ export interface CloudTransform {
   offsetZ: number;
   /**
    * When set, this rigid transform replaces tilt/yaw/offset. Used so the
-   * lightning cuboid follows the same mesh-then-cloud chain as the arches
+   * lightning volume follows the same mesh-then-cloud chain as the arches
    * instead of adding those Euler angles together.
    */
   matrix?: Matrix4;

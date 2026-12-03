@@ -1,7 +1,7 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 
 /**
- * Maps a point in the lightning cuboid (origin at the volume centre, axes
+ * Maps a point in the lightning volume (origin at the volume centre, axes
  * along width / height / depth, metres before mesh scale) into world space.
  *
  * Order matches the arches and the LEDs: flip, then mesh scale / yaw / tilt

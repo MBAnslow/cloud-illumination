@@ -1,11 +1,12 @@
 import { useEffect, useMemo } from "react";
-import { BoxGeometry, EdgesGeometry } from "three";
+import { BufferAttribute, BufferGeometry } from "three";
 import { useSimStore } from "../state";
+import { capsuleOutline } from "../lighting/lightningSurface";
 
 /**
- * Wireframe of the cuboid bolts are generated inside.
+ * Wireframe of the capsule bolts crawl over, fitted inside the volume's
+ * width, height and depth.
  * Nested the same way as the arches: flip, then mesh, then cloud.
- * One combined Euler cocks the box off the LED structure.
  */
 export function LightningVolumeGuide() {
   const volume = useSimStore((s) => s.lightning.volume);
@@ -14,9 +15,13 @@ export function LightningVolumeGuide() {
   const flipUpDown = useSimStore((s) => s.mapping.flipUpDown);
   const flipLeftRight = useSimStore((s) => s.mapping.flipLeftRight);
   const edges = useMemo(() => {
-    const solid = new BoxGeometry(volume.size[0], volume.size[1], volume.size[2]);
-    const geometry = new EdgesGeometry(solid);
-    solid.dispose();
+    const geometry = new BufferGeometry();
+    const outline = capsuleOutline({
+      rx: Math.max(1e-3, volume.size[0] * 0.5),
+      ry: Math.max(1e-3, volume.size[1] * 0.5),
+      rz: Math.max(1e-3, volume.size[2] * 0.5),
+    });
+    geometry.setAttribute("position", new BufferAttribute(outline, 3));
     return geometry;
   }, [volume.size[0], volume.size[1], volume.size[2]]);
   useEffect(() => {
